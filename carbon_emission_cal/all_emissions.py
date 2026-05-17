@@ -26,5 +26,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    # For testing, you can run the script with the following command:
-    # python all_emissions.py --flow-dir=flows/flow1 --output-dir=
