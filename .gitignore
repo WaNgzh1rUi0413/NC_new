@@ -1,0 +1,128 @@
+# Python runtime/cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+.env.*
+
+# IDE/editor files
+.idea/
+.vscode/
+*.suo
+*.user
+*.swp
+*.swn
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temporary files
+logs/
+*.log
+*.tmp
+*.temp
+
+# Compiled binaries and native build products
+*.exe
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+*.pdb
+traffic_assignment/data.exe
+traffic_assignment/gOD.exe
+traffic_assignment/temp.exe
+
+# Archives and backups
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+backups/
+backup*/
+nc_backup/
+
+# Model artifacts
+Agent/
+all_models/
+scalers/
+catboost_info/
+val_models/
+*.pkl
+*.joblib
+*.model
+
+# Generated data, cache, and experiment outputs
+cache/
+output/
+outputs/
+figures/
+visualizations/
+flow/
+network/
+revised_network/
+output nodes/
+output links/
+feature_importance/
+carbon_emission_cal/output/
+auto_revise/output/
+auto_revise/output_strategy_test_congested_edges/
+auto_revise/output_strategy_test_edge_count/
+cluster/cluster_result/
+k_center/results/
+k_center/figures/
+correlation_with_economy/output/
+correlation_with_economy/data/
+data/
+VE/traffic_analysis/analysis_results/
+VE/traffic_analysis/processed_networks/
+VE/traffic_analysis/vertexentanglement_ready_data.pkl
+VE/Gini_coefficient/results/
+VE/data/
+
+
+# Large/generated tabular and analysis files
+*.xlsx
+*.xls
+*.csv
+*.tsv
+*.html
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.svg
+*.pdf
+*.txt
+*.npy
+*.npz
+*.mat
+
+# Keep root-level documentation Markdown trackable
+!/*.md
+
+# Keep source/config files trackable
+!*.py
+!*.cpp
+!*.h
+!*.hpp
+!*.c
+!*.m
+!*.sh
+!*.bat
+!*.json
+!requirements.txt
