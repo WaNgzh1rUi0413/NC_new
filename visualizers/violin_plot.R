@@ -1,7 +1,8 @@
 library(ggplot2)
-library(ggdist)   # 提供 geom_half_violin
 library(ggprism)
 library(gghalves)
+library(readxl)
+library(dplyr)
 
 out_dir <- if (dir.exists("figures")) {
   "figures"
@@ -12,81 +13,119 @@ out_dir <- if (dir.exists("figures")) {
   "figures"
 }
 
-# 假设你的数据是 plotdata_conti，字段有 Continent, Carbonemissions
-mytheme <- theme_prism(base_size = 18) + 
+script_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+script_dir <- if (!is.na(script_file) && nzchar(script_file)) {
+  dirname(normalizePath(script_file, winslash = "/", mustWork = FALSE))
+} else {
+  getwd()
+}
+
+data_path <- normalizePath(
+  file.path(script_dir, "..", "data", "数据_0307.xlsx"),
+  winslash = "/",
+  mustWork = FALSE
+)
+
+plotdata_conti <- read_excel(data_path, sheet = "Sheet3") %>%
+  transmute(
+    Continent = Continent,
+    Carbonemissions = as.numeric(`Normalized carbon emissions_10OD`)
+  ) %>%
+  filter(!is.na(Continent), !is.na(Carbonemissions))
+
+continent_summary <- plotdata_conti %>%
+  group_by(Continent) %>%
+  summarise(median_emissions = median(Carbonemissions), .groups = "drop") %>%
+  arrange(median_emissions)
+
+continent_levels <- continent_summary$Continent
+plotdata_conti$Continent <- factor(plotdata_conti$Continent, levels = continent_levels)
+
+nature_palette <- c(
+  "#4E79A7", "#59A14F", "#F28E2B", "#E15759",
+  "#76B7B2", "#B07AA1", "#EDC948", "#9C755F"
+)
+continent_colors <- nature_palette[seq_along(continent_levels)]
+names(continent_colors) <- continent_levels
+
+y_min <- floor((min(plotdata_conti$Carbonemissions) - 0.01) * 100) / 100
+y_max <- ceiling((max(plotdata_conti$Carbonemissions) + 0.01) * 100) / 100
+
+base_theme <- theme_prism(base_size = 18) +
   theme(
+    text = element_text(family = "Arial", color = "black"),
     panel.grid = element_blank(),
-    panel.background = element_blank(),
-    axis.line = element_line(size = 1),
-    axis.ticks = element_line(size = 1)
+    panel.background = element_rect(fill = "transparent", color = NA),
+    plot.background = element_rect(fill = "transparent", color = NA),
+    legend.background = element_rect(fill = "transparent", color = NA),
+    axis.line = element_line(linewidth = 0.75, color = "black"),
+    axis.ticks = element_line(linewidth = 0.65, color = "black")
   )
 
-
 p <- ggplot(plotdata_conti, aes(x = Continent, y = Carbonemissions)) +
-  
-  # 半小提琴图（右侧）
   geom_half_violin(
     aes(fill = Continent, color = Continent),
-    side = "r",                  # 小提琴显示在右侧
-    position = position_nudge(x = .25, y = 0), 
-    alpha = 1,
+    side = "r",
+    position = position_nudge(x = 0.18, y = 0),
+    alpha = 0.72,
     trim = FALSE,
-    linewidth = 1.5 
+    linewidth = 0.65
   ) +
-  
-  # 箱线图（中间，半透明）
+  geom_half_point(
+    aes(color = Continent),
+    side = "l",
+    range_scale = 0.55,
+    transformation = position_jitter(width = 0.055, height = 0, seed = 2026),
+    size = 2.7,
+    alpha = 0.78,
+    shape = 16
+  ) +
   geom_boxplot(
-    aes(fill = Continent),
-    width = 0.12,
+    width = 0.11,
     outlier.shape = NA,
-    alpha = 0.5,
-    position = position_nudge(x = .1, y = 0),
-    linewidth = 1.5 
+    fill = "white",
+    color = "black",
+    alpha = 0.9,
+    position = position_nudge(x = 0.03, y = 0),
+    linewidth = 0.65,
+    fatten = 1.2
   ) +
-  
-  # 点图（展示单个观测值）
-  geom_dotplot(
-    binaxis = "y",
-    binwidth = 0.0005,          # 根据数据调整点密度
-    stackdir = "down",          # 点堆叠在下方
-    dotsize = 0.01,
-    fill = '#A7A6A6',
-    color = "transparent"
+  stat_summary(
+    fun = median,
+    geom = "point",
+    shape = 23,
+    size = 2.5,
+    stroke = 0.55,
+    fill = "black",
+    color = "black",
+    position = position_nudge(x = 0.03, y = 0)
   ) +
-  
-  # 自定义颜色
-  scale_fill_manual(values = c("#A7CEE2", "#24B99A", "#CCBE93"), guide = "none") +
-  scale_color_manual(values = c("#A7CEE2", "#24B99A", "#CCBE93"), guide = "none") +
-  
-  # y 轴范围
+  scale_fill_manual(values = continent_colors, guide = "none") +
+  scale_color_manual(values = continent_colors, guide = "none") +
   scale_y_continuous(
-    limits = c(0, 0.32),
-    breaks = seq(0, 0.3, 0.05),
-    minor_breaks = seq(0, 0.3, 0.025)
-  )+
-
-  
-  # 标签
-  labs(x = NULL, y = "Normalized Carbon Emissions") +
-  
-  # 主题
-  mytheme +
+    breaks = seq(y_min, y_max, 0.05),
+    labels = function(x) sprintf("%.2f", x),
+    expand = expansion(mult = c(0.02, 0.04))
+  ) +
+  labs(x = NULL, y = "Normalized carbon emission") +
+  base_theme +
   theme(
     axis.line.y = element_blank(),
     axis.ticks.y = element_blank(),
-    axis.text.x  = element_text(size = 30),
-    axis.text.y  = element_text(size = 40),
-    axis.title.y = element_text(size = 42),
-    axis.title.x = element_text(size = 42),
-  )+
-  coord_flip()
+    axis.text.x = element_text(size = 22, color = "black"),
+    axis.text.y = element_text(size = 24, color = "black", face = "bold"),
+    axis.title.x = element_text(size = 26, color = "black", margin = margin(t = 10)),
+    axis.title.y = element_blank(),
+    plot.margin = margin(10, 14, 8, 10)
+  ) +
+  coord_flip(ylim = c(y_min, y_max), clip = "off")
 
 ggsave(
   filename = file.path(out_dir, "carbon_emission_violin.svg"),
-  plot = p,                                 
-  device = "svg",              
-  width = 20,
-  height = 10,
-  dpi = 300                                 
+  plot = p,
+  device = "svg",
+  width = 12,
+  height = 7.2,
+  dpi = 300,
+  bg = "transparent"
 )
-

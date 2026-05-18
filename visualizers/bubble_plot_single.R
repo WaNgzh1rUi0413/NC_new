@@ -1,10 +1,5 @@
-# 加载必要包
 library(tidyverse)
-library(hrbrthemes)
-library(viridis)
-library(gridExtra)
-library(ggrepel)
-library(plotly)
+library(readxl)
 library(grid)
 
 out_dir <- if (dir.exists("figures")) {
@@ -16,52 +11,85 @@ out_dir <- if (dir.exists("figures")) {
   "figures"
 }
 
-# 数据准备
-data <- bubble_plot
+script_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+script_dir <- if (!is.na(script_file) && nzchar(script_file)) {
+  dirname(normalizePath(script_file, winslash = "/", mustWork = FALSE))
+} else {
+  getwd()
+}
 
-# 将数值列转换为数值型，避免离散型错误
-data <- data %>%
-  mutate(
-    `Average speed limit`      = as.numeric(`Average speed limit`),
-    `Normalized carbon emissions` = as.numeric(`Normalized carbon emissions`)
+data_path <- normalizePath(
+  file.path(script_dir, "..", "data", "数据_0307.xlsx"),
+  winslash = "/",
+  mustWork = FALSE
+)
+
+cluster_colors <- c(
+  resilient = "#ADE7A8",
+  sensitive = "#FBD9BD"
+)
+
+plot_data <- read_excel(data_path, sheet = "Sheet3") %>%
+  transmute(
+    City = City,
+    Cluster = factor(kind, levels = c("resilient", "sensitive")),
+    Density = as.numeric(Density),
+    `Average degree` = as.numeric(`Average degree`),
+    `Average capacity` = as.numeric(`Average capacity`),
+    `Average speed limit` = as.numeric(`Average speed limit`),
+    `Normalized carbon emission` = as.numeric(`Normalized carbon emissions_10OD`)
+  ) %>%
+  filter(!is.na(Cluster), !is.na(`Normalized carbon emission`))
+
+make_single_plot <- function(data, x_var, x_label, filename) {
+  p <- data %>%
+    filter(!is.na(.data[[x_var]])) %>%
+    ggplot(aes(
+      x = .data[[x_var]],
+      y = `Normalized carbon emission`,
+      color = Cluster
+    )) +
+    geom_point(size = 4.6, alpha = 0.86) +
+    scale_color_manual(values = cluster_colors, guide = "none") +
+    scale_x_continuous(breaks = scales::pretty_breaks(n = 4)) +
+    scale_y_continuous(
+      breaks = scales::pretty_breaks(n = 5),
+      labels = function(x) sprintf("%.2f", x)
+    ) +
+    labs(x = x_label, y = "Normalized carbon emission") +
+    theme_classic(base_size = 18) +
+    theme(
+      text = element_text(family = "Arial", color = "black"),
+      panel.background = element_rect(fill = "transparent", color = NA),
+      plot.background = element_rect(fill = "transparent", color = NA),
+      axis.line = element_line(color = "black", linewidth = 0.65),
+      axis.ticks = element_line(color = "black", linewidth = 0.55),
+      axis.title.x = element_text(size = 18),
+      axis.title.y = element_text(size = 16.2),
+      axis.text.x = element_text(color = "black", size = 14),
+      axis.text.y = element_text(color = "black", size = 12.6),
+      plot.margin = margin(8, 10, 8, 8)
+    )
+
+  ggsave(
+    file.path(out_dir, filename),
+    plot = p,
+    width = 4.1,
+    height = 3.6,
+    dpi = 600,
+    device = "svg",
+    bg = "transparent"
   )
+}
 
-# 绘图
-p <- data %>%
-  mutate(country = factor(City, City)) %>%
-  ggplot(aes(
-    x     = `Average speed limit`,
-    y     = `Normalized carbon emissions`,
-    color = `Cluster`
-  )) +
-  geom_point(size = 10, alpha = 1, show.legend = FALSE) +  # 固定大小
-  scale_color_manual(values = c(
-    "resilient"        = "#ADE7A8",
-    "sensitive" = "#FBD9BD"
-  )) +
-  # 自动调整坐标轴刻度数量，避免显示过密
-  scale_x_continuous(breaks = scales::pretty_breaks(n = 3)) +
-  scale_y_continuous(breaks = scales::pretty_breaks(n = 5)) +
-  labs(
-    x = "Average speed limit",
-    y = "Normalized carbon emissions",
-    color = "Cluster"
-  ) +
-  theme_minimal(base_size = 14) +
-  theme(
-    legend.position       = "bottom",
-    panel.grid.major      = element_blank(),
-    panel.grid.minor      = element_blank(),
-    axis.line             = element_line(color = "black", size = 1.5),
-    axis.ticks            = element_line(color = "black", size = 1.5),
-    axis.ticks.length     = unit(0.2, "cm"),
-    axis.title.x          = element_text(size = 50),
-    axis.title.y          = element_text(size = 50),
-    axis.text.x           = element_text(color = "black", size = 35),
-    axis.text.y           = element_text(color = "black", size = 35),
-    legend.title          = element_text(size = 50),
-    legend.text           = element_text(size = 50)
-  )
+single_specs <- tibble::tribble(
+  ~x_var, ~x_label, ~filename,
+  "Density", "Density", "bubble_single_density_nc.svg",
+  "Average degree", "Average degree", "bubble_single_average_degree_nc.svg",
+  "Average capacity", "Average capacity", "bubble_single_average_capacity_nc.svg",
+  "Average speed limit", "Average speed limit", "bubble_single_average_speed_limit_nc.svg"
+)
 
-# 保存高分辨率图像
-ggsave(file.path(out_dir, "bubble_plot_AS_NC.svg"), plot = p, width = 10, height = 9, dpi = 600, device = "svg")
+purrr::pwalk(single_specs, function(x_var, x_label, filename) {
+  make_single_plot(plot_data, x_var, x_label, filename)
+})
