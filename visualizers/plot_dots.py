@@ -4,9 +4,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 from scipy import stats
 import pandas as pd
-import seaborn as sns
 import matplotlib
 from scipy.optimize import curve_fit
+import matplotlib.gridspec as gridspec
 
 # Bootstrap 配置
 BOOTSTRAP_ITERS = 200
@@ -24,12 +24,18 @@ plt.rcParams['axes.titleweight'] = 'bold'
 
 # 数据加载
 DF = pd.read_excel("./data/数据_0307.xlsx", sheet_name='Sheet3')
-feature = 'Average speed limit'  # 'Average degree' 也可
 kind = '10OD'
 # 可选：linear / exp / exp_saturation / reciprocal / power / pysr
 fit_kind = 'reciprocal'
-x = DF[feature].values
-y = DF[f'Normalized carbon emissions_{kind}'].values
+
+# SHAP排序文件
+SHAP_ORDER_CSV = './output/shap_values_10OD.csv'
+
+shap_order = pd.read_csv(SHAP_ORDER_CSV)
+FEATURES = shap_order['feature'].tolist()[:4]
+
+# 配色
+PALETTE = ['#8FB4DC', '#FFC839', '#F5867F', '#70CDBE', '#C2B1D7', '#F58E87']
 
 
 def compute_metrics(y_true, y_pred):
@@ -458,66 +464,87 @@ def fit_pysr(x, y):
     return x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, label
 
 
-if fit_kind == 'linear':
-    x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_linear(x, y)
-elif fit_kind == 'exp':
-    x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_exp(x, y)
-elif fit_kind == 'exp_saturation':
-    x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_exp_saturation(x, y)
-elif fit_kind == 'reciprocal':
-    x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_reciprocal(x, y)
-elif fit_kind == 'power':
-    x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_power(x, y)
-elif fit_kind == 'pysr':
-    x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_pysr(x, y)
-else:
-    raise ValueError("fit_kind must be one of: linear, exp, exp_saturation, pysr")
+fig = plt.figure(figsize=(20, 5))
+fig.patch.set_alpha(0)
+outer = gridspec.GridSpec(1, 4, wspace=0.15, hspace=0.0)
 
-# 可视化准备
-data = pd.DataFrame({'x': x, 'y': y})
-g = sns.jointplot(x='x', y='y', data=data, kind='scatter', marginal_kws=dict(bins=40, fill=True))
-g.ax_joint.scatter(x, y, c='#F5867F', alpha=0.8)
+for i, feature in enumerate(FEATURES):
+    x = DF[feature].values
+    y = DF[f'Normalized carbon emissions_{kind}'].values
 
-# 拟合曲线与置信区间绘制
-g.ax_joint.plot(x_sorted, y_fit_sorted, color='#FFC839', label=fit_label)
-if y_lower is not None and y_upper is not None:
-    g.ax_joint.fill_between(x_sorted, y_lower, y_upper, color='#FFC839', alpha=0.2)
+    if fit_kind == 'linear':
+        x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_linear(x, y)
+    elif fit_kind == 'exp':
+        x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_exp(x, y)
+    elif fit_kind == 'exp_saturation':
+        x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_exp_saturation(x, y)
+    elif fit_kind == 'reciprocal':
+        x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_reciprocal(x, y)
+    elif fit_kind == 'power':
+        x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_power(x, y)
+    elif fit_kind == 'pysr':
+        x_sorted, y_fit_sorted, y_lower, y_upper, r2, mae, rmse, mape, fit_label = fit_pysr(x, y)
+    else:
+        raise ValueError("fit_kind must be one of: linear, exp, exp_saturation, reciprocal, power, pysr")
 
-# 边际图颜色设置
-for ax in [g.ax_marg_x, g.ax_marg_y]:
-    for patch in ax.patches:
-        patch.set_edgecolor('black')
-        patch.set_facecolor('#FFC839')
-    for spine in ['top', 'bottom', 'left', 'right']:
-        ax.spines[spine].set_linewidth(1.5)
-        ax.spines[spine].set_color('black')
+    inner = gridspec.GridSpecFromSubplotSpec(
+        2,
+        2,
+        subplot_spec=outer[i],
+        height_ratios=[1, 4],
+        width_ratios=[4, 1],
+        wspace=0.0,
+        hspace=0.0
+    )
+    ax_top = fig.add_subplot(inner[0, 0])
+    ax_main = fig.add_subplot(inner[1, 0], sharex=ax_top)
+    ax_right = fig.add_subplot(inner[1, 1], sharey=ax_main)
+    ax_top.set_facecolor('none')
+    ax_main.set_facecolor('none')
+    ax_right.set_facecolor('none')
 
-# 主图设置
-g.ax_joint.set_xlabel(feature, fontsize=15)
-g.ax_joint.spines['bottom'].set_linewidth(2)
-g.ax_joint.set_ylabel('Normalized carbon emissions', fontsize=15)
-g.ax_joint.spines['left'].set_linewidth(2)
+    color = PALETTE[i % len(PALETTE)]
 
-# 坐标轴范围：紧贴样本最小/最大值，稍微留一点边距，避免过多空白
-margin_ratio = 0.02  # 2% 边距
-x_min, x_max = np.min(x), np.max(x)
-y_min, y_max = np.min(y), np.max(y)
-x_range = x_max - x_min if x_max > x_min else 1.0
-y_range = y_max - y_min if y_max > y_min else 1.0
+    ax_main.scatter(x, y, c=color, alpha=0.8, s=14)
+    ax_main.plot(x_sorted, y_fit_sorted, color=color, linewidth=2)
+    if y_lower is not None and y_upper is not None:
+        ax_main.fill_between(x_sorted, y_lower, y_upper, color=color, alpha=0.2)
 
-g.ax_joint.set_xlim(x_min - margin_ratio * x_range, x_max + margin_ratio * x_range)
-g.ax_joint.set_ylim(y_min - margin_ratio * y_range, y_max + margin_ratio * y_range)
+    ax_top.hist(x, bins=30, color=color, alpha=0.8)
+    ax_right.hist(y, bins=30, orientation='horizontal', color=color, alpha=0.8)
 
-g.ax_joint.legend(loc='best', frameon=False, fontsize=12)
-g.ax_joint.text(x_min + 0.7 * x_range,
-                y_min + 0.7 * y_range,
-                f'$R^2$={r2:.2f}\nMAE={mae:.4f}\nRMSE={rmse:.4f}\nMAPE={mape:.4f}',
-                fontsize=14)
+    margin_ratio = 0.02
+    x_min, x_max = np.min(x), np.max(x)
+    y_min, y_max = np.min(y), np.max(y)
+    x_range = x_max - x_min if x_max > x_min else 1.0
+    y_range = y_max - y_min if y_max > y_min else 1.0
+    ax_main.set_xlim(x_min - margin_ratio * x_range, x_max + margin_ratio * x_range)
+    ax_main.set_ylim(y_min - margin_ratio * y_range, y_max + margin_ratio * y_range)
+    ax_top.set_xlim(ax_main.get_xlim())
+    ax_right.set_ylim(ax_main.get_ylim())
 
-# 坐标轴刻度设置
-g.ax_joint.tick_params(axis='x', which='both', width=2, length=5, labelsize=12)
-g.ax_joint.tick_params(axis='y', which='both', width=2, length=5, labelsize=12)
+    ax_main.set_xlabel(feature, fontsize=22, fontweight='bold')
+    if i == 0:
+        ax_main.set_ylabel('Normalized carbon emissions', fontsize=22, fontweight='bold')
 
-plt.tight_layout()
-plt.savefig(f'figures/{feature}_dots_{kind}.svg', format='svg')
+    ax_main.text(
+        x_min + 0.6 * x_range,
+        y_min + 0.75 * y_range,
+        f'$R^2$={r2:.2f}\nMAE={mae:.4f}\nRMSE={rmse:.4f}\nMAPE={mape:.4f}',
+        fontsize=16
+    )
+    ax_main.tick_params(axis='x', which='both', width=1.2, length=4, labelsize=14)
+    ax_main.tick_params(axis='y', which='both', width=1.2, length=4, labelsize=14)
+
+    ax_top.tick_params(axis='x', labelbottom=False)
+    ax_top.tick_params(axis='y', left=False, labelleft=False)
+    ax_right.tick_params(axis='y', labelleft=False)
+    ax_right.tick_params(axis='x', bottom=False, labelbottom=False)
+    for spine in ax_top.spines.values():
+        spine.set_visible(False)
+    for spine in ax_right.spines.values():
+        spine.set_visible(False)
+
+plt.subplots_adjust(left=0.04, right=0.995, top=0.98, bottom=0.12, wspace=0.15)
+plt.savefig(f'figures/first4_features_fit_{kind}.svg', format='svg', bbox_inches='tight', transparent=True)
 plt.show()
