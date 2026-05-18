@@ -1,5 +1,8 @@
+import os
 import pandas as pd
 import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
 from pyecharts.charts import Pie
 from pyecharts import options as opts
 
@@ -8,48 +11,30 @@ matplotlib.rcParams['font.family'] = 'Calibri'
 matplotlib.rcParams['font.serif'] = 'Calibri'
 
 # 常量定义
-INDICATORS = [
-    'Density',
-    'Average capacity',
-    'Average speed limit',
-    'Average degree',
-    'Clustering coefficient',
-    'Efficiency',
-    'Average node strength',
-    'Pearson degree correlation',
-    'Transitivity',
-    'Characteristic path length',
+KIND = '10OD'
+SHAP_VALUES_CSV = os.path.join('output', f'shap_values_{KIND}.csv')
+COLORS = ['#C81E74', '#B31C73', '#A62381', '#9B249C', '#8296E1', '#5089D6', '#5089D6', '#5089D6', '#5089D6', '#5089D6']
 
+if not os.path.exists(SHAP_VALUES_CSV):
+    raise FileNotFoundError(f"Missing SHAP values file: {SHAP_VALUES_CSV}")
 
-]
-VALUES = [
-    31.8449,
-    21.9985,
-    19.7534,
-    18.3091,
-    3.6224,
-    1.3301,
-    1.2831,
-    0.8915,
-    0.686,
-    0.2812,
-
-]
-COLORS = ['#C81E74', '#B31C73', '#A62381', '#9B249C', '#8296E1', '#5089D6','#5089D6','#5089D6','#5089D6','#5089D6']
-
-# 数据整理
-df = pd.DataFrame({
-    'indicator': INDICATORS,
-    'value': VALUES
-}).sort_values(by='value', ascending=False)
+shap_df = pd.read_csv(SHAP_VALUES_CSV)
+shap_df = shap_df[['feature', 'mean_abs_shap']].rename(
+    columns={'feature': 'indicator', 'mean_abs_shap': 'value'}
+)
+total = shap_df['value'].sum()
+if total > 0:
+    shap_df['value'] = shap_df['value'] / total * 100
+df = shap_df.sort_values(by='value', ascending=False)
 
 labels = df['indicator'].tolist()
 nums = df['value'].tolist()
 
 # 创建南丁格尔玫瑰图
+colors = (COLORS * ((len(labels) - 1) // len(COLORS) + 1))[:len(labels)]
 pie = (
     Pie(init_opts=opts.InitOpts(width='1350px', height='750px'))
-    .set_colors(COLORS)
+    .set_colors(colors)
     .add(
         series_name="",
         data_pair=[(label, num) for label, num in zip(labels, nums)],
@@ -70,4 +55,37 @@ pie = (
 )
 
 # 输出为HTML
-pie.render('figures/南丁格尔玫瑰图.html')
+os.makedirs('figures', exist_ok=True)
+html_path = os.path.join('figures', '南丁格尔玫瑰图.html')
+pie.render(html_path)
+
+# 输出为SVG（matplotlib极坐标玫瑰图）
+svg_path = os.path.join('figures', '南丁格尔玫瑰图.svg')
+angles = np.linspace(0, 2 * np.pi, len(nums), endpoint=False)
+width = 2 * np.pi / max(len(nums), 1)
+
+fig, ax = plt.subplots(figsize=(13.5, 7.5), subplot_kw={'projection': 'polar'})
+fig.patch.set_alpha(0)
+ax.set_facecolor('none')
+ax.spines['polar'].set_visible(False)
+ax.grid(False)
+ax.set_theta_zero_location('N')
+ax.set_theta_direction(-1)
+inner_radius = max(nums) * 0.25
+ax.bar(angles, nums, width=width, bottom=inner_radius, color=colors, alpha=0.9)
+label_offset = max(nums) * 0.08
+for angle, value in zip(angles, nums):
+    ax.text(
+        angle,
+        inner_radius + value + label_offset,
+        f"{value:.1f}%",
+        ha='center',
+        va='center',
+        fontsize=30,
+        fontfamily='Calibri'
+    )
+ax.set_xticks([])
+ax.set_yticks([])
+ax.set_ylim(0, inner_radius + max(nums) * 1.15)
+fig.savefig(svg_path, format='svg', bbox_inches='tight', transparent=True)
+plt.close(fig)
