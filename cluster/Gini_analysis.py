@@ -32,7 +32,6 @@ CLUSTER_COLOR_MAP = {
     1: "#d62728",
 }
 
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Test cluster-wise Gini differences and visualize OD trends with confidence intervals."
@@ -40,19 +39,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--cluster-file",
         type=str,
-        default=r"E:\PycharmProjects\NC_new\cluster\cluster_result\clustered_data_kmeans_2_clusters_ALL_SCENARIOS.xlsx",
+        default="cluster/cluster_result/clustered_data_kmeans_2_clusters_ALL_SCENARIOS.xlsx",
         help="Path to cluster assignment xlsx file.",
     )
     parser.add_argument(
         "--gini-dir",
         type=str,
-        default=r"E:\PycharmProjects\NC_new\VE\Gini_coefficient\results",
+        default="VE/Gini_coefficient/results",
         help="Directory containing city_flow_gini_flow_<n>OD.csv files.",
     )
     parser.add_argument(
         "--output-dir",
         type=str,
-        default=r"E:\PycharmProjects\NC_new\cluster\cluster_result\gini_analysis",
+        default="cluster/cluster_result/gini_analysis",
         help="Directory for output tables and figures.",
     )
     parser.add_argument(

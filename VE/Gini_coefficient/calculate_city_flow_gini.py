@@ -9,13 +9,21 @@ Data convention in this project:
 
 from __future__ import annotations
 
-import argparse
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
+
+
+# Run configuration.
+# Direct-run OD list. Each item accepts 1..10 or "1OD".."10OD".
+ODS = [f"{i}OD" for i in range(1, 11)]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Use None to analyze all discovered cities, or set a list like [1, 10, 50].
+CITY_IDS: Optional[List[int]] = None
 
 
 def gini_coefficient(values: np.ndarray) -> float:
@@ -81,7 +89,9 @@ def count_link_rows(link_file: Path) -> Optional[int]:
 
 def analyze_city(city_id: int, network_dir: Path, flow_dir: Path) -> Dict[str, object]:
     """Analyze one city and return metrics."""
-    flow_file = flow_dir / f"{city_id}_flow.csv"
+    flow_file = flow_dir / f"{city_id}-original_flow.csv"
+    if not flow_file.exists():
+        flow_file = flow_dir / f"{city_id}_flow.csv"
     link_file = network_dir / f"{city_id}-original_link.csv"
 
     result: Dict[str, object] = {
@@ -133,10 +143,29 @@ def normalize_od_suffix(od: str) -> str:
     return f"{value}OD"
 
 
+def od_suffix_to_number(od_suffix: str) -> int:
+    """Convert '<n>OD' to integer n."""
+    return int(str(od_suffix).upper().replace("OD", ""))
+
+
+def resolve_flow_dir(project_root: Path, od_suffix: str) -> Path:
+    """Find the flow directory for one OD setting."""
+    od_number = od_suffix_to_number(od_suffix)
+    candidates = [
+        project_root / "flow" / f"flow{od_number}",
+        project_root / "flow" / f"flow_{od_suffix}",
+        project_root / "flow" / f"flow_{od_number}OD",
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
 def run_analysis(project_root: Path, od_suffix: str, city_ids: Optional[List[int]] = None) -> Path:
     """Run city-level Gini analysis and save CSV result."""
     network_dir = project_root / "network"
-    flow_dir = project_root / "flow" / f"flow_{od_suffix}"
+    flow_dir = resolve_flow_dir(project_root, od_suffix)
 
     if not network_dir.exists():
         raise FileNotFoundError(f"network directory not found: {network_dir}")
@@ -161,40 +190,23 @@ def run_analysis(project_root: Path, od_suffix: str, city_ids: Optional[List[int
     return output_file
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Compute city-level flow distribution Gini coefficient by OD suffix folders."
-    )
-    parser.add_argument(
-        "--od",
-        type=str,
-        required=True,
-        help="OD intensity label, use 1..10 or 1OD..10OD. Folder format is flow_<n>OD.",
-    )
-    parser.add_argument(
-        "--project-root",
-        type=str,
-        default=str(Path(__file__).resolve().parents[2]),
-        help="Project root path containing network/ and flow/ folders.",
-    )
-    parser.add_argument(
-        "--city-ids",
-        type=int,
-        nargs="*",
-        default=None,
-        help="Optional city ids to analyze. If omitted, analyze all discovered cities.",
-    )
-    return parser.parse_args()
-
-
 def main() -> None:
-    args = parse_args()
-    od_suffix = normalize_od_suffix(args.od)
-    run_analysis(
-        project_root=Path(args.project_root),
-        od_suffix=od_suffix,
-        city_ids=args.city_ids,
-    )
+    project_root = Path(PROJECT_ROOT)
+    output_files = []
+    for od in ODS:
+        od_suffix = normalize_od_suffix(od)
+        print(f"\nRunning city flow Gini analysis for {od_suffix}...")
+        output_files.append(
+            run_analysis(
+                project_root=project_root,
+                od_suffix=od_suffix,
+                city_ids=CITY_IDS,
+            )
+        )
+
+    print("\nAll OD analyses finished.")
+    for output_file in output_files:
+        print(f"- {output_file}")
 
 
 if __name__ == "__main__":

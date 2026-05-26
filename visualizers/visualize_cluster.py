@@ -1,5 +1,8 @@
 import pandas as pd
 import numpy as np
+import argparse
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import seaborn as sns
 from pathlib import Path
@@ -36,6 +39,21 @@ CLUSTER_COLORS = {
 # ====================================
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Visualize OD-emission trends grouped by cluster labels."
+    )
+    parser.add_argument("--cluster-file", default=CLUSTER_RESULT_FILE)
+    parser.add_argument("--analysis-type", default=ANALYSIS_TYPE)
+    parser.add_argument("--output-dir", default=OUTPUT_DIR)
+    parser.add_argument(
+        "--emission-file",
+        default=None,
+        help="Optional ALL_SCENARIOS file used to supply OD_1x..OD_10x columns when cluster-file only has labels.",
+    )
+    return parser.parse_args()
+
+
 def load_cluster_results(file_path):
     """
     Load cluster results data
@@ -53,6 +71,53 @@ def load_cluster_results(file_path):
     except Exception as e:
         print(f"Failed to load file: {e}")
         return None
+
+
+def ensure_od_columns(cluster_df, emission_file=None):
+    """Ensure Cluster dataframe contains OD_1x..OD_10x emission columns."""
+    od_columns = [col for col in cluster_df.columns if col.startswith('OD_') and col.endswith('x')]
+    if od_columns:
+        return cluster_df
+
+    if emission_file is None:
+        raise ValueError(
+            "No OD_ columns found in cluster file. Provide --emission-file to merge OD emissions by City."
+        )
+
+    emission_df = pd.read_excel(emission_file)
+    od_columns = [col for col in emission_df.columns if col.startswith('OD_') and col.endswith('x')]
+    if not od_columns:
+        # Convert original scenario column names from cluster_all_scenarios output if needed.
+        rename_map = {}
+        for col in emission_df.columns:
+            if col == 'Normalized carbon emissions_OD':
+                rename_map[col] = 'OD_1x'
+            elif col.startswith('Normalized carbon emissions_') and col.endswith('OD'):
+                multiplier = col.split('_')[-1].replace('OD', '')
+                rename_map[col] = f'OD_{multiplier}x'
+        emission_df = emission_df.rename(columns=rename_map)
+        od_columns = [col for col in emission_df.columns if col.startswith('OD_') and col.endswith('x')]
+
+    if not od_columns:
+        raise ValueError(f"No OD emission columns found in emission file: {emission_file}")
+
+    merge_cols = ['City'] + od_columns
+    if 'City' not in cluster_df.columns:
+        raise ValueError("Cluster file must contain City column for merging.")
+
+    cluster_only_cols = [col for col in cluster_df.columns if not (col.startswith('OD_') and col.endswith('x'))]
+    merged = cluster_df[cluster_only_cols].merge(
+        emission_df[merge_cols],
+        on='City',
+        how='left',
+        validate='one_to_one',
+    )
+    missing = merged[od_columns].isna().any(axis=1).sum()
+    if missing:
+        raise ValueError(f"{missing} cities could not be matched to OD emission columns.")
+
+    print(f"Merged OD emission columns from: {emission_file}")
+    return merged
 
 
 def prepare_trend_data(df):
@@ -312,16 +377,18 @@ def create_cluster_characteristics(trend_df, output_path):
 
 def main():
     """Main function"""
+    args = parse_args()
     print("Starting urban clustering trend visualization analysis...")
     print("=" * 60)
 
     # 确保输出目录存在
-    Path(OUTPUT_DIR).mkdir(exist_ok=True)
+    Path(args.output_dir).mkdir(exist_ok=True)
 
     # 1. 加载聚类结果
-    cluster_df = load_cluster_results(CLUSTER_RESULT_FILE)
+    cluster_df = load_cluster_results(args.cluster_file)
     if cluster_df is None:
         return
+    cluster_df = ensure_od_columns(cluster_df, args.emission_file)
 
     # 2. 准备趋势数据
     trend_df = prepare_trend_data(cluster_df)
@@ -329,15 +396,15 @@ def main():
         return
 
     # 3. 创建趋势可视化
-    trend_plot_path = f"{OUTPUT_DIR}/cluster_trends_{ANALYSIS_TYPE}.png"
+    trend_plot_path = f"{args.output_dir}/cluster_trends_{args.analysis_type}.png"
     create_trend_visualization(trend_df, trend_plot_path)
 
     # 4. 创建汇总统计
-    stats_path = f"{OUTPUT_DIR}/cluster_statistics_{ANALYSIS_TYPE}.xlsx"
+    stats_path = f"{args.output_dir}/cluster_statistics_{args.analysis_type}.xlsx"
     create_summary_statistics(trend_df, stats_path)
 
     # 5. 创建簇特征分析
-    char_path = f"{OUTPUT_DIR}/cluster_characteristics_{ANALYSIS_TYPE}.xlsx"
+    char_path = f"{args.output_dir}/cluster_characteristics_{args.analysis_type}.xlsx"
     create_cluster_characteristics(trend_df, char_path)
 
     print("\n" + "=" * 60)

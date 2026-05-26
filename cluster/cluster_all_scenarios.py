@@ -1,6 +1,6 @@
 import matplotlib.pyplot as plt
 import pandas as pd
-from sklearn.cluster import KMeans,DBSCAN
+from sklearn.cluster import AgglomerativeClustering, KMeans, DBSCAN
 from sklearn.preprocessing import StandardScaler
 from sklearn.neighbors import NearestNeighbors
 from sklearn.metrics import silhouette_score, calinski_harabasz_score, davies_bouldin_score
@@ -191,6 +191,8 @@ def cluster_data_scenarios(feature_matrix, cities, method='kmeans', n_clusters=3
     # 选择聚类算法
     if method == 'kmeans':
         model = KMeans(n_clusters=n_clusters, random_state=random_state, n_init='auto')
+    elif method == 'hierarchical':
+        model = AgglomerativeClustering(n_clusters=n_clusters, linkage='ward')
     elif method == 'dbscan':
         model = DBSCAN(eps=eps, min_samples=min_samples)
     elif method == 'kmedoids':
@@ -209,7 +211,7 @@ def cluster_data_scenarios(feature_matrix, cities, method='kmeans', n_clusters=3
             cluster_labels = pd.cut(y_values, bins=n_clusters, labels=False)
             model = {'method': 'jenks_fallback', 'error': str(e)}
     else:
-        raise ValueError("Invalid method. Choose from: 'kmeans', 'dbscan', 'kmedoids', 'jenks'")
+        raise ValueError("Invalid method. Choose from: 'kmeans', 'hierarchical', 'dbscan', 'kmedoids', 'jenks'")
 
     # 执行聚类
     if method != 'jenks':  # jenks已经在上面处理了
@@ -253,7 +255,7 @@ def evaluate_clustering_methods_scenarios(feature_matrix, cities, original_df, s
     :return: dict, 包含每种方法的评估结果和最佳方法
     """
     if methods_to_test is None:
-        methods_to_test = ['kmeans']
+        methods_to_test = ['kmeans', 'hierarchical']
         if KMEDOIDS_AVAILABLE:
             methods_to_test.extend(['kmedoids'])
         methods_to_test.extend(['jenks', 'dbscan'])
@@ -334,7 +336,7 @@ def evaluate_clustering_methods_scenarios(feature_matrix, cities, original_df, s
                 continue
 
             # 处理确定性聚类方法
-            if method in ['kmeans', 'kmedoids']:
+            if method in ['kmeans', 'hierarchical', 'kmedoids']:
                 # 使用轮廓系数确定最优k
                 best_k, k_values, silhouette_scores = find_optimal_clusters_for_method_scenarios(feature_matrix_scaled, method, max_k)
 
@@ -488,6 +490,8 @@ def find_optimal_clusters_for_method_scenarios(feature_matrix_scaled, method, ma
     for k in k_values:
         if method == 'kmeans':
             model = KMeans(n_clusters=k, random_state=42, n_init=10)
+        elif method == 'hierarchical':
+            model = AgglomerativeClustering(n_clusters=k, linkage='ward')
         elif method == 'kmedoids':
             if not KMEDOIDS_AVAILABLE:
                 raise ImportError("K-Medoids 需要安装 scikit-learn-extra")
@@ -548,7 +552,7 @@ if __name__ == '__main__':
             print(f"{method.upper():<12} {'错误':<8} {'-':<10} {'-':<10} {'-':<10} {'-':<8}")
             continue
 
-        if method in ['kmeans', 'kmedoids', 'jenks']:
+        if method in ['kmeans', 'hierarchical', 'kmedoids', 'jenks']:
             k = result['optimal_k']
             sil = result['silhouette_score']
             ch = result['ch_score']

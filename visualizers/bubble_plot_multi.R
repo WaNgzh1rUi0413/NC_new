@@ -29,17 +29,38 @@ cluster_colors <- c(
   sensitive = "#FBD9BD"
 )
 
-plot_data <- read_excel(data_path, sheet = "Sheet3") %>%
-  transmute(
+city_data_raw <- read_excel(data_path, sheet = "Sheet3")
+
+emission_specs <- tibble::tibble(
+  od_label = paste0(1:10, "OD"),
+  emission_col = c(
+    "Normalized carbon emissions_OD",
+    paste0("Normalized carbon emissions_", 2:10, "OD")
+  )
+)
+
+missing_emission_cols <- setdiff(emission_specs$emission_col, names(city_data_raw))
+if (length(missing_emission_cols) > 0) {
+  stop("Missing emission columns: ", paste(missing_emission_cols, collapse = ", "))
+}
+
+build_plot_data <- function(emission_col) {
+  city_data_raw %>%
+    transmute(
     City = City,
     Cluster = factor(kind, levels = c("resilient", "sensitive")),
     Density = as.numeric(Density),
     `Average degree` = as.numeric(`Average degree`),
     `Average capacity` = as.numeric(`Average capacity`),
     `Average speed limit` = as.numeric(`Average speed limit`),
-    `Normalized carbon emission` = as.numeric(`Normalized carbon emissions_10OD`)
-  ) %>%
-  filter(!is.na(Cluster), !is.na(`Normalized carbon emission`))
+      `Normalized carbon emission` = as.numeric(.data[[emission_col]])
+    ) %>%
+    filter(!is.na(Cluster), !is.na(`Normalized carbon emission`))
+}
+
+append_output_suffix <- function(filename, suffix) {
+  sub("\\.svg$", paste0("_", suffix, ".svg"), filename)
+}
 
 make_multi_plot <- function(data, x_var, y_var, x_label, y_label, filename) {
   p <- data %>%
@@ -87,6 +108,17 @@ multi_specs <- tibble::tribble(
   "Average speed limit", "Average capacity", "Average speed limit", "Average capacity", "bubble_multi_average_speed_limit_capacity_nc.svg"
 )
 
-purrr::pwalk(multi_specs, function(x_var, y_var, x_label, y_label, filename) {
-  make_multi_plot(plot_data, x_var, y_var, x_label, y_label, filename)
-})
+for (emission_spec in seq_len(nrow(emission_specs))) {
+  plot_data <- build_plot_data(emission_specs$emission_col[emission_spec])
+
+  purrr::pwalk(multi_specs, function(x_var, y_var, x_label, y_label, filename) {
+    make_multi_plot(
+      plot_data,
+      x_var,
+      y_var,
+      x_label,
+      y_label,
+      append_output_suffix(filename, emission_specs$od_label[emission_spec])
+    )
+  })
+}
