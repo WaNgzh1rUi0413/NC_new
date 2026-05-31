@@ -71,8 +71,12 @@ def choose_surface_pairs(matrix) -> list[tuple[str, str]]:
 
 def grid_for_pair(raw_df: pd.DataFrame, pair: tuple[str, str]) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
     x_feature, y_feature = pair
-    x_min, x_max = raw_df[x_feature].quantile([0.03, 0.97])
-    y_min, y_max = raw_df[y_feature].quantile([0.03, 0.97])
+    x_min, x_max = raw_df[x_feature].min(), raw_df[x_feature].max()
+    y_min, y_max = raw_df[y_feature].min(), raw_df[y_feature].max()
+    x_pad = (x_max - x_min) * 0.02
+    y_pad = (y_max - y_min) * 0.02
+    x_min, x_max = x_min - x_pad, x_max + x_pad
+    y_min, y_max = y_min - y_pad, y_max + y_pad
     x_values = np.linspace(float(x_min), float(x_max), GRID_SIZE)
     y_values = np.linspace(float(y_min), float(y_max), GRID_SIZE)
     xx, yy = np.meshgrid(x_values, y_values)
@@ -106,12 +110,6 @@ def plot_surface(ax, bundle, pair: tuple[str, str]) -> None:
     )
     ax.set_xlabel(DISPLAY_NAMES.get(x_feature, x_feature), fontsize=AXIS_FONT_SIZE, weight="bold", color=TEXT_DARK)
     ax.set_ylabel(DISPLAY_NAMES.get(y_feature, y_feature), fontsize=AXIS_FONT_SIZE, weight="bold", color=TEXT_DARK)
-    ax.set_title(
-        f"Response surface: {DISPLAY_NAMES.get(x_feature, x_feature)} x {DISPLAY_NAMES.get(y_feature, y_feature)}",
-        fontsize=TITLE_FONT_SIZE,
-        weight="bold",
-        color=TEXT_DARK,
-    )
     ax.grid(color=GRID, alpha=0.75, linestyle=":", linewidth=0.65)
     ax.tick_params(axis="both", labelsize=TICK_FONT_SIZE, colors=TEXT_DARK)
     ax.spines["top"].set_visible(False)
@@ -132,19 +130,11 @@ def main() -> None:
     matrix = global_interaction_matrix(interactions)
     pairs = choose_surface_pairs(matrix)
 
-    fig, axes = plt.subplots(2, 3, figsize=(15.0, 8.2), dpi=180)
+    fig, axes = plt.subplots(2, 3, figsize=(15.8, 8.0), dpi=180, constrained_layout=True)
     for ax, pair in zip(axes.ravel(), pairs):
         plot_surface(ax, bundle, pair)
     for ax in axes.ravel()[len(pairs):]:
         ax.axis("off")
-
-    fig.suptitle(
-        f"Two-dimensional low-carbon response surfaces ({MODEL_TYPE}, {OD_KIND})",
-        fontsize=TITLE_FONT_SIZE,
-        weight="bold",
-        y=1.02,
-    )
-    fig.tight_layout()
 
     png = output_dir / f"model_response_surfaces_{MODEL_TYPE}_{OD_KIND}.png"
     svg = output_dir / f"model_response_surfaces_{MODEL_TYPE}_{OD_KIND}.svg"

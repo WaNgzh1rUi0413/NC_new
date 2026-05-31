@@ -246,6 +246,7 @@ def _split_edges_for_nodes(
     candidates: List[Tuple[int, int, float]],
     delta_n: int,
     max_split_per_edge: int = 0,
+    node_offset_factor: float = 0.05,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, List[int], Dict[int, Tuple[int, int]], int]:
     nodes = nodes.copy()
     links = links.copy()
@@ -282,7 +283,7 @@ def _split_edges_for_nodes(
         seg_len = math.hypot(dx, dy)
         if seg_len > 0:
             ox, oy = -dy / seg_len, dx / seg_len
-            offset = 0.05 * seg_len
+            offset = node_offset_factor * seg_len
         else:
             ox, oy = 0.0, 0.0
             offset = 0.0
@@ -697,6 +698,7 @@ def build_realistic_network(
     fallback: object,
     candidate_edges: Optional[List[Tuple[int, int, float]]] = None,
     radius_factor: float = 0.05,
+    node_offset_factor: float = 0.05,
     max_extra_per_new: int = 3,
     max_degree: int = 4,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, int]:
@@ -763,7 +765,7 @@ def build_realistic_network(
         seg_len = math.hypot(dx, dy)
         if seg_len > 0:
             ox, oy = -dy / seg_len, dx / seg_len
-            offset = 0.05 * seg_len
+            offset = node_offset_factor * seg_len
         else:
             ox, oy = 0.0, 0.0
             offset = 0.0
@@ -955,6 +957,7 @@ def build_congested_edge_network(
     templates: Dict[int, object],
     fallback: object,
     radius_factor: float = 0.05,
+    node_offset_factor: float = 0.05,
     max_extra_per_new: int = 3,
     max_degree: int = 4,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, int, int]:
@@ -1009,7 +1012,7 @@ def build_congested_edge_network(
         seg_len = math.hypot(dx, dy)
         if seg_len > 0:
             ox, oy = -dy / seg_len, dx / seg_len
-            offset = 0.05 * seg_len
+            offset = node_offset_factor * seg_len
         else:
             ox, oy = 0.0, 0.0
             offset = 0.0

@@ -1,13 +1,17 @@
 # 8FB4DC蓝 #FFC839黄 #F5867F红  # 70CDBE绿  C2B1D7紫  F58E87红色
 
 import numpy as np
-import matplotlib.pyplot as plt
 from scipy import stats
 import pandas as pd
 import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
 from scipy.optimize import curve_fit
 from scipy.interpolate import UnivariateSpline
 import matplotlib.gridspec as gridspec
+from pathlib import Path
 
 # Bootstrap 配置
 BOOTSTRAP_ITERS = 200
@@ -24,10 +28,11 @@ plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['axes.titleweight'] = 'bold'
 
 # 数据加载
-DF = pd.read_excel("./data/数据_0307.xlsx", sheet_name='Sheet3')
+DATA_FILE = next(Path("./data").glob("*0307.xlsx"))
+DF = pd.read_excel(DATA_FILE, sheet_name='Sheet3')
 kind = '10OD'
 # 可选：auto / linear / exp / exp_saturation / reciprocal / power / poly2 / poly3 / spline / kernel / pysr
-fit_kind = 'linear'
+fit_kind = 'reciprocal'
 
 # Extra fit_kind choices for long-tailed data:
 # log_ols: OLS on log(y + offset_y) ~ log(x + offset_x), then back-transform.
@@ -88,7 +93,21 @@ TUKEY_C = 4.685
 SHAP_ORDER_CSV = './output/shap_values_10OD.csv'
 
 shap_order = pd.read_csv(SHAP_ORDER_CSV)
-FEATURES = shap_order['feature'].tolist()[:4]
+FEATURES = [
+    'Average capacity',
+    'Average speed limit',
+    'Density',
+    'Average degree',
+]
+
+DISPLAY_NAMES = {
+    'Average capacity': 'Road capacity',
+    'Average speed limit': 'Speed limit',
+}
+
+
+def display_name(feature):
+    return DISPLAY_NAMES.get(feature, feature)
 
 # 配色
 PALETTE = ['#8FB4DC', '#FFC839', '#F5867F', '#70CDBE', '#C2B1D7', '#F58E87']
@@ -1338,16 +1357,10 @@ for i, feature in enumerate(FEATURES):
     ax_top.set_xlim(ax_main.get_xlim())
     ax_right.set_ylim(ax_main.get_ylim())
 
-    ax_main.set_xlabel(feature, fontsize=22, fontweight='bold')
+    ax_main.set_xlabel(display_name(feature), fontsize=22, fontweight='bold')
     if i == 0:
         ax_main.set_ylabel('Normalized carbon emissions', fontsize=22, fontweight='bold')
 
-    ax_main.text(
-        x_min + 0.6 * x_range,
-        y_min + 0.75 * y_range,
-        f'{fit_label}\n$R^2$={r2:.2f}\nMAE={mae:.4f}\nRMSE={rmse:.4f}\nMAPE={mape:.4f}',
-        fontsize=16
-    )
     ax_main.tick_params(axis='x', which='both', width=1.2, length=4, labelsize=14)
     ax_main.tick_params(axis='y', which='both', width=1.2, length=4, labelsize=14)
 

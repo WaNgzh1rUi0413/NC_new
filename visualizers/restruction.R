@@ -5,6 +5,23 @@ library(readxl)
 library(svglite)  
 library(gridExtra)
 
+get_script_dir <- function() {
+  frames <- sys.frames()
+  for (frame_idx in rev(seq_along(frames))) {
+    source_path <- frames[[frame_idx]]$ofile
+    if (!is.null(source_path)) {
+      return(dirname(normalizePath(source_path, winslash = "/", mustWork = TRUE)))
+    }
+  }
+
+  file_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
+  if (length(file_arg) > 0) {
+    return(dirname(normalizePath(sub("^--file=", "", file_arg[1]), winslash = "/", mustWork = TRUE)))
+  }
+
+  normalizePath(getwd(), winslash = "/", mustWork = TRUE)
+}
+
 extract_legend <- function(plot) {
   plot_grob <- ggplotGrob(plot)
   legend_idx <- which(vapply(plot_grob$grobs, function(grob) grob$name, character(1)) == "guide-box")
@@ -15,33 +32,29 @@ extract_legend <- function(plot) {
 }
 
 # --- 1. 设置路径与文件读取 ---
-input_dir <- "carbon_emission_cal/output"
-output_dir <- if (dir.exists("figures")) {
-  "figures"
-} else if (dir.exists(file.path("..", "figures"))) {
-  file.path("..", "figures")
-} else {
-  dir.create("figures", recursive = TRUE, showWarnings = FALSE)
-  "figures"
-}
-rdata_path <- file.path("visualizers", "dp_scripts", "reconstruction_input.RData")
+script_dir <- get_script_dir()
+project_root <- normalizePath(file.path(script_dir, ".."), winslash = "/", mustWork = TRUE)
+input_dir <- file.path(project_root, "carbon_emission_cal", "output")
+offset_group <- Sys.getenv("RECONSTRUCTION_OFFSET_GROUP", "offset_05_00pct")
+modified_input_dir <- file.path(input_dir, offset_group)
+output_dir <- file.path(project_root, "figures", "reconstruction", offset_group)
+rdata_path <- file.path(script_dir, "dp_scripts", offset_group, "reconstruction_input.RData")
 
 if (!dir.exists(output_dir)) {
   dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 }
+if (!dir.exists(dirname(rdata_path))) {
+  dir.create(dirname(rdata_path), recursive = TRUE, showWarnings = FALSE)
+}
 
 input_files <- c(
   original = file.path(input_dir, "analysis_original.xlsx"),
-  modified_capacity = file.path(input_dir, "analysis_modified_capacity.xlsx"),
-  modified_degree = file.path(input_dir, "analysis_modified_degree.xlsx"),
-  modified_density = file.path(input_dir, "analysis_modified_density.xlsx"),
-  modified_speed_limit = file.path(input_dir, "analysis_modified_speed_limit.xlsx")
+  modified_capacity = file.path(modified_input_dir, "analysis_modified_capacity.xlsx"),
+  modified_degree = file.path(modified_input_dir, "analysis_modified_degree.xlsx"),
+  modified_density = file.path(modified_input_dir, "analysis_modified_density.xlsx"),
+  modified_speed_limit = file.path(modified_input_dir, "analysis_modified_speed_limit.xlsx")
 )
-city_meta_path <- if (file.exists(file.path("data", "数据_0307.xlsx"))) {
-  file.path("data", "数据_0307.xlsx")
-} else {
-  file.path("..", "data", "数据_0307.xlsx")
-}
+city_meta_path <- file.path(project_root, "data", "\u6570\u636e_0307.xlsx")
 
 missing_files <- input_files[!file.exists(input_files)]
 if (length(missing_files) > 0) {

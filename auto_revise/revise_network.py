@@ -9,6 +9,7 @@ import warnings
 warnings.filterwarnings("ignore")
 from visualize_network import visualize_before_after
 from realistic_builder import build_congested_edge_network, build_realistic_network
+from offset_experiments import OFFSET_GROUPS
 
 try:
     from tqdm import tqdm
@@ -50,6 +51,8 @@ class EdgeTemplate:
 class RevisionResult:
     city_id: int
     scenario: str
+    offset_group: str
+    offset_percent: float
     n_old: int
     e_old: int
     n_new: int
@@ -72,6 +75,7 @@ class RevisionOutput:
     revised_link: str
     scenario: str
     city_id: int
+    offset_group: str
 
 
 def read_nodes(path: str) -> pd.DataFrame:
@@ -322,7 +326,13 @@ def calc_max_density_preserving_nodes(density_old: float, n_old: int, max_degree
     return max(0, max_n_new - n_old)
 
 
-def revise_city(city_id: int, scenario: str, revision_strategy: str = "edge_count") -> RevisionOutput:
+def revise_city(
+    city_id: int,
+    scenario: str,
+    revision_strategy: str = "edge_count",
+    offset_group: str = "offset_05_00pct",
+    node_offset_factor: float = 0.05,
+) -> RevisionOutput:
     node_path = os.path.join(NETWORK_DIR, f"{city_id}-original_node.csv")
     link_path = os.path.join(NETWORK_DIR, f"{city_id}-original_link.csv")
     flow_path = find_flow_path(city_id)
@@ -391,6 +401,7 @@ def revise_city(city_id: int, scenario: str, revision_strategy: str = "edge_coun
                 delta_e,
                 templates,
                 fallback,
+                node_offset_factor=node_offset_factor,
                 max_extra_per_new=MAX_EXTRA_PER_NEW,
                 max_degree=MAX_DEGREE,
             )
@@ -410,18 +421,19 @@ def revise_city(city_id: int, scenario: str, revision_strategy: str = "edge_coun
                 templates,
                 fallback,
                 candidate_edges=candidates,
+                node_offset_factor=node_offset_factor,
                 max_extra_per_new=MAX_EXTRA_PER_NEW,
                 max_degree=MAX_DEGREE,
             )
 
     if scenario == "modified_density":
-        out_dir = os.path.join(OUTPUT_DIR, "modified_density")
+        out_dir = os.path.join(OUTPUT_DIR, offset_group, "modified_density")
     elif scenario == "modified_degree":
-        out_dir = os.path.join(OUTPUT_DIR, "modified_degree")
+        out_dir = os.path.join(OUTPUT_DIR, offset_group, "modified_degree")
     elif scenario == "modified_capacity":
-        out_dir = os.path.join(OUTPUT_DIR, "modified_capacity")
+        out_dir = os.path.join(OUTPUT_DIR, offset_group, "modified_capacity")
     else:
-        out_dir = os.path.join(OUTPUT_DIR, "modified_speed_limit")
+        out_dir = os.path.join(OUTPUT_DIR, offset_group, "modified_speed_limit")
     os.makedirs(out_dir, exist_ok=True)
 
     if scenario == "modified_density":
@@ -452,6 +464,8 @@ def revise_city(city_id: int, scenario: str, revision_strategy: str = "edge_coun
     result = RevisionResult(
         city_id=city_id,
         scenario=scenario,
+        offset_group=offset_group,
+        offset_percent=node_offset_factor * 100,
         n_old=n_old,
         e_old=e_old,
         n_new=n_new,
@@ -473,6 +487,7 @@ def revise_city(city_id: int, scenario: str, revision_strategy: str = "edge_coun
         revised_link=out_link,
         scenario=scenario,
         city_id=city_id,
+        offset_group=offset_group,
     )
 
 
@@ -509,7 +524,7 @@ def main() -> None:
     results: List[RevisionResult] = []
     outputs: List[RevisionOutput] = []
 
-    tasks: List[Tuple[int, str]] = []
+    tasks: List[Tuple[int, str, str, float]] = []
     city_ids = [city_id_filter] if city_id_filter is not None else range(1, 141)
     for city_id in city_ids:
         node_path = os.path.join(NETWORK_DIR, f"{city_id}-original_node.csv")
@@ -517,15 +532,22 @@ def main() -> None:
         flow_path = find_flow_path(city_id)
         if not (os.path.exists(node_path) and os.path.exists(link_path) and os.path.exists(flow_path)):
             continue
-        for scenario in [
-            "modified_density",
-            "modified_degree",
-            "modified_capacity",
-            "modified_speed_limit",
-        ]:
-            tasks.append((city_id, scenario))
-    for city_id, scenario in tqdm(tasks, desc="Revising", unit="case"):
-        output = revise_city(city_id, scenario, revision_strategy)
+        for offset_group, node_offset_factor in OFFSET_GROUPS:
+            for scenario in [
+                "modified_density",
+                "modified_degree",
+                "modified_capacity",
+                "modified_speed_limit",
+            ]:
+                tasks.append((city_id, scenario, offset_group, node_offset_factor))
+    for city_id, scenario, offset_group, node_offset_factor in tqdm(tasks, desc="Revising", unit="case"):
+        output = revise_city(
+            city_id,
+            scenario,
+            revision_strategy,
+            offset_group=offset_group,
+            node_offset_factor=node_offset_factor,
+        )
         results.append(output.result)
         outputs.append(output)
 
@@ -540,7 +562,7 @@ def main() -> None:
 
     for output in tqdm(outputs, desc="Plotting", unit="plot"):
         vis_name = f"{output.city_id}-{output.scenario}.png"
-        vis_path = os.path.join(VIS_DIR, output.scenario, vis_name)
+        vis_path = os.path.join(VIS_DIR, output.offset_group, output.scenario, vis_name)
         visualize_before_after(
             output.original_node,
             output.original_link,

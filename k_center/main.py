@@ -128,7 +128,13 @@ def visualize_solution(
     plt.close()
 
 
-def process_network_file(node_file_path: Path, name_suffix: str = "", include_variant: bool = False) -> None:
+def process_network_file(
+    node_file_path: Path,
+    name_suffix: str = "",
+    include_variant: bool = False,
+    output_dir: Path = OUTPUT_DIR,
+    figures_dir: Path = FIGURES_DIR,
+) -> None:
     """处理单个网络文件。"""
     network_start_time = time.time()
     logger.info(f"开始处理网络文件: {node_file_path.name}")
@@ -205,18 +211,18 @@ def process_network_file(node_file_path: Path, name_suffix: str = "", include_va
     save_start_time = time.time()
     for idx, (centers, max_distance, center_indices) in enumerate(optimal_solutions):
         if len(optimal_solutions) == 1:
-            output_csv = OUTPUT_DIR / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}{suffix}.csv"
+            output_csv = output_dir / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}{suffix}.csv"
         else:
-            output_csv = OUTPUT_DIR / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}_solution{idx + 1}{suffix}.csv"
+            output_csv = output_dir / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}_solution{idx + 1}{suffix}.csv"
         save_results(centers, center_indices, node_ids, str(output_csv), max_distance)
     save_time = time.time() - save_start_time
     logger.info(f"  [{network_name}] 保存结果完成, 耗时 {save_time:.2f}s")
 
     viz_start_time = time.time()
     if len(optimal_solutions) == 1:
-        output_fig = FIGURES_DIR / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}{suffix}.png"
+        output_fig = figures_dir / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}{suffix}.png"
     else:
-        output_fig = FIGURES_DIR / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}_all_solutions{suffix}.png"
+        output_fig = figures_dir / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}_all_solutions{suffix}.png"
     visualize_solution(points, optimal_solutions, node_ids, network_name, str(output_fig))
     viz_time = time.time() - viz_start_time
     logger.info(f"  [{network_name}] 可视化完成, 耗时 {viz_time:.2f}s")
@@ -231,8 +237,8 @@ def process_network_file(node_file_path: Path, name_suffix: str = "", include_va
         network_name,
         K,
         SOLUTION_METHOD,
-        OUTPUT_DIR,
-        FIGURES_DIR,
+        output_dir,
+        figures_dir,
         name_suffix=suffix,
     )
     eval_time = time.time() - eval_start_time
@@ -283,7 +289,14 @@ def main() -> None:
         print("无效输入，仅接受 1 或 2，程序退出。")
         return
 
-    node_files = list(target_dir.glob("*node.csv")) if target_dir.exists() else []
+    if target_dir_name == "revised_network":
+        node_files = [
+            path
+            for path in target_dir.glob("offset_*pct/*_node.csv")
+            if "traffic_assignment_input" not in path.parts
+        ]
+    else:
+        node_files = list(target_dir.glob("*node.csv")) if target_dir.exists() else []
     if not node_files:
         logger.error(f"在 {target_dir} 中未找到节点文件 *node.csv")
         print(f"错误：在 {target_dir} 中未找到节点文件 *node.csv")
@@ -341,7 +354,18 @@ def main() -> None:
 
     for idx, node_file in enumerate(sorted(node_files), 1):
         logger.info(f"处理进度: {idx}/{len(node_files)}")
-        process_network_file(node_file, name_suffix=name_suffix, include_variant=include_variant)
+        relative_parent = node_file.parent.relative_to(target_dir)
+        output_dir = OUTPUT_DIR / relative_parent
+        figures_dir = FIGURES_DIR / relative_parent
+        output_dir.mkdir(parents=True, exist_ok=True)
+        figures_dir.mkdir(parents=True, exist_ok=True)
+        process_network_file(
+            node_file,
+            name_suffix=name_suffix,
+            include_variant=include_variant,
+            output_dir=output_dir,
+            figures_dir=figures_dir,
+        )
 
     total_time = time.time() - main_start_time
     logger.info("=" * 60)

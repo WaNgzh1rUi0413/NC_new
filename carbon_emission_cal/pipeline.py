@@ -168,7 +168,7 @@ def normalize_emissions(updated_dir: Path) -> Optional[Path]:
 
 def discover_flow_dirs(flow_root: Path) -> Dict[str, Dict[int, Path]]:
     groups: Dict[str, Dict[int, Path]] = {}
-    for path in flow_root.iterdir():
+    for path in flow_root.rglob("*"):
         if not path.is_dir():
             continue
         match = re.match(r"^flow(\d+)(?:_(.+))?$", path.name)
@@ -176,16 +176,23 @@ def discover_flow_dirs(flow_root: Path) -> Dict[str, Dict[int, Path]]:
             continue
         flow_num = int(match.group(1))
         suffix = match.group(2) or "original"
-        groups.setdefault(suffix, {})[flow_num] = path
+        relative_parent = path.parent.relative_to(flow_root)
+        group_key = (relative_parent / suffix).as_posix()
+        groups.setdefault(group_key, {})[flow_num] = path
     return groups
 
 
-def analyze_groups(output_root: Path, groups: Dict[str, Dict[int, Path]]) -> List[Path]:
+def analyze_groups(
+    output_root: Path,
+    groups: Dict[str, Dict[int, Path]],
+    flow_root: Optional[Path] = None,
+) -> List[Path]:
     output_files: List[Path] = []
     for suffix, flows in groups.items():
         all_data: Dict[str, Dict[int, Tuple[float, float]]] = {}
         for flow_num, flow_dir in sorted(flows.items()):
-            normalized_path = output_root / flow_dir.name / "updated" / "normalized_carbon.xlsx"
+            relative_flow_dir = flow_dir.relative_to(flow_root) if flow_root else Path(flow_dir.name)
+            normalized_path = output_root / relative_flow_dir / "updated" / "normalized_carbon.xlsx"
             if not normalized_path.exists():
                 print(f"Skip analysis {flow_dir.name}: missing {normalized_path}")
                 continue
@@ -218,7 +225,9 @@ def analyze_groups(output_root: Path, groups: Dict[str, Dict[int, Path]]) -> Lis
                 row[f"Normalized_{flow_num}OD"] = norm
             final_df = pd.concat([final_df, pd.DataFrame([row])], ignore_index=True)
 
-        output_path = output_root / f"analysis_{suffix}.xlsx"
+        suffix_path = Path(suffix)
+        output_path = output_root / suffix_path.parent / f"analysis_{suffix_path.name}.xlsx"
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         final_df.to_excel(output_path, index=False, engine="openpyxl")
         output_files.append(output_path)
 
@@ -228,17 +237,17 @@ def analyze_groups(output_root: Path, groups: Dict[str, Dict[int, Path]]) -> Lis
 def run_pipeline(flow_root: Path, output_root: Path, suffix_filter: Optional[str] = None) -> None:
     groups = discover_flow_dirs(flow_root)
     if suffix_filter:
-        groups = {k: v for k, v in groups.items() if k == suffix_filter}
+        groups = {k: v for k, v in groups.items() if k == suffix_filter or Path(k).name == suffix_filter}
 
     for suffix, flows in sorted(groups.items()):
         for flow_num, flow_dir in sorted(flows.items()):
             print(f"Processing {flow_dir.name}")
             ensure_flow_header(flow_dir)
-            updated_dir = output_root / flow_dir.name / "updated"
+            updated_dir = output_root / flow_dir.relative_to(flow_root) / "updated"
             compute_emissions(flow_dir, updated_dir)
             normalize_emissions(updated_dir)
 
-    analyze_groups(output_root, groups)
+    analyze_groups(output_root, groups, flow_root)
 
 
 def main() -> None:

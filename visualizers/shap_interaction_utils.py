@@ -38,7 +38,7 @@ DISPLAY_NAMES = {
     "Characteristic path length": "Path length",
     "Average node strength": "Node strength",
     "Average speed limit": "Speed limit",
-    "Average capacity": "Capacity",
+    "Average capacity": "Road capacity",
 }
 
 

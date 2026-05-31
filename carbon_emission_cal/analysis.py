@@ -18,7 +18,7 @@ def main() -> None:
         output_root = get_repo_root() / output_root
 
     groups = discover_flow_dirs(flow_root)
-    analyze_groups(output_root, groups)
+    analyze_groups(output_root, groups, flow_root)
     print("Done")
 
 

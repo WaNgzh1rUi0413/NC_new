@@ -2,6 +2,13 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <cerrno>
+
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 
 using namespace std;
 
@@ -10,19 +17,40 @@ static bool FileExists(const string& path) {
     return f.good();
 }
 
-static string ResolveInputPath(const string& fileName, const string& suffix) {
-    string revised = "../revised_network/" + fileName + suffix;
+static string GetRevisedDir(const string& dataGroup) {
+    if (dataGroup.empty()) {
+        return "../revised_network/";
+    }
+    return "../revised_network/" + dataGroup + "/";
+}
+
+static string ResolveInputPath(const string& fileName, const string& suffix, const string& dataGroup) {
+    string revised = GetRevisedDir(dataGroup) + fileName + suffix;
     if (FileExists(revised)) {
         return revised;
     }
     return "../network/" + fileName + suffix;
 }
 
-static string ResolveOutputDir(const string& fileName) {
+static bool EnsureDir(const string& path) {
+#ifdef _WIN32
+    return _mkdir(path.c_str()) == 0 || errno == EEXIST;
+#else
+    return mkdir(path.c_str(), 0755) == 0 || errno == EEXIST;
+#endif
+}
+
+static string ResolveOutputDir(const string& fileName, const string& dataGroup) {
+    string rootDir = "../network/";
     if (fileName.find("modified_") != string::npos) {
-        return "../revised_network/";
+        rootDir = GetRevisedDir(dataGroup);
     }
-    return "../network/";
+    string outputDir = rootDir + "traffic_assignment_input/";
+    if (!EnsureDir(outputDir)) {
+        cerr << "Cannot create traffic assignment input directory: " << outputDir << endl;
+        return "";
+    }
+    return outputDir;
 }
 
 int main(int argc, char* argv[]) {
@@ -32,12 +60,17 @@ int main(int argc, char* argv[]) {
     }
 
     string fileName(argv[1]);
+    string dataGroup = argc >= 3 ? argv[2] : "";
+    string outputDir = ResolveOutputDir(fileName, dataGroup);
+    if (outputDir.empty()) {
+        return 1;
+    }
     string lineStr;
 
     // ================== 1. 处理 node 文件：ID 全部 +1 ==================
     {
-        string inPath  = ResolveInputPath(fileName, "_node.csv");
-        string outPath = ResolveOutputDir(fileName) + fileName + "new_node.csv";
+        string inPath  = ResolveInputPath(fileName, "_node.csv", dataGroup);
+        string outPath = outputDir + fileName + "new_node.csv";
 
         ifstream nodeIn(inPath.c_str());
         if (!nodeIn.is_open()) {
@@ -82,8 +115,8 @@ int main(int argc, char* argv[]) {
 
     // ================== 2. 处理 link 文件：O、D 全部 +1 + 转int-original ==================
     {
-        string inPath  = ResolveInputPath(fileName, "_link.csv");
-        string outPath = ResolveOutputDir(fileName) + fileName + "new_link.csv";
+        string inPath  = ResolveInputPath(fileName, "_link.csv", dataGroup);
+        string outPath = outputDir + fileName + "new_link.csv";
 
         ifstream linkIn(inPath.c_str());
         if (!linkIn.is_open()) {

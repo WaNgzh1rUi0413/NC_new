@@ -127,9 +127,17 @@ flowchart LR
 traffic_assignment\ncrun.bat network
 traffic_assignment\ncrun.bat revised 63
 traffic_assignment\ncrun.bat both
+traffic_assignment\ncrun.bat revised 63 4
 ```
 
+Windows 批处理会并行处理彼此独立的网络。第三个参数用于控制并发任务数；省略时默认最多使用 `8` 个逻辑处理器。单个网络内部仍按顺序计算 OD 倍率 `1..10`，避免输出文件覆盖。
+
 输出通常进入 `flow/` 或改造方案对应的流量目录，后续由碳排放模块读取。
+
+交通分配生成的中间输入文件统一放在 `network/traffic_assignment_input/` 或
+`revised_network/offset_XX_XXpct/traffic_assignment_input/`，包括 `new_node.csv`、
+`new_link.csv` 和 `new_od.csv`。改造网络的流量结果进入
+`flow/offset_XX_XXpct/flowN_<scenario>/`。
 
 ## 6. 碳排放计算模块：`carbon_emission_cal/`
 
@@ -213,7 +221,7 @@ python feature_importance.py
 | `realistic_builder.py` | 构造更符合空间约束的新增节点和边。 |
 | `validate_invariants.py` | 校验改造后路网约束，例如节点数、边数、度数等。 |
 | `visualize_network.py` | 绘制改造前后对比图。 |
-| `move_cluster1_revised_network.py` | 按聚类结果移动或筛选改造网络文件。 |
+| `move_sensitive_revised_network.py` | 按 `data/数据_0307.xlsx` 中的 `sensitive` 类别筛选并复制改造网络文件。 |
 
 主要改造场景包括：
 
@@ -225,7 +233,14 @@ python feature_importance.py
 | `modified_degree` | 调整平均度或局部连边结构。 |
 | `congested_edges` / `edge_count` | 面向拥堵边数量和边数变化的策略测试。 |
 
-自动改造的输出会进入 `auto_revise/output/`、`auto_revise/output_strategy_test_*` 或同步到 `revised_network/`，之后可以再次接入交通分配和碳排放计算。
+拓扑改造中新增节点相对原道路中点的垂直偏移量会测试 10 组，从道路长度的
+`5%` 到 `15%` 等距取值。目录名为 `offset_05_00pct`、`offset_06_11pct`、
+`offset_07_22pct`、`offset_08_33pct`、`offset_09_44pct`、`offset_10_56pct`、
+`offset_11_67pct`、`offset_12_78pct`、`offset_13_89pct` 和 `offset_15_00pct`。
+
+自动改造输出进入 `auto_revise/output/offset_XX_XXpct/<scenario>/`，筛选后同步到
+`revised_network/offset_XX_XXpct/`。K-center revised 模式、交通分配和碳排放
+pipeline 均按相同 offset 子目录继续处理，避免不同偏移实验相互覆盖。
 
 ## 9. 聚类与统计分析模块
 

@@ -5,7 +5,7 @@
 # 注意网络名称
 
 
-g++ -o temp -std=c++14 -g igp.cpp -fopenmp 
+g++ -o temp -std=c++14 -O2 -DNDEBUG igp.cpp -fopenmp
 
 
 for i in 1 2 3 4 5 6 7 8 9 10 ; do
@@ -39,5 +39,3 @@ for i in 1 2 3 4 5 6 7 8 9 10 ; do
     ./temp "126-modified_degree" "$i"
     ./temp "131-modified_degree" "$i"
 done
-
-

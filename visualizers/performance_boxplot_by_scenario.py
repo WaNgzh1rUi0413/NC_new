@@ -1,3 +1,5 @@
+import argparse
+import re
 from pathlib import Path
 from itertools import combinations
 
@@ -15,8 +17,8 @@ except ImportError:  # pragma: no cover - plotting still works without stars.
     stats = None
 
 
-matplotlib.rcParams["font.family"] = "Calibri"
-matplotlib.rcParams["font.serif"] = "Calibri"
+matplotlib.rcParams["font.family"] = "Arial"
+matplotlib.rcParams["font.serif"] = "Arial"
 matplotlib.rcParams["axes.labelweight"] = "bold"
 matplotlib.rcParams["axes.titleweight"] = "bold"
 
@@ -29,7 +31,26 @@ FIGURE_DIR.mkdir(exist_ok=True)
 
 METRIC_FILE_PATTERN = "metrics_test_results_part_features_new_*_10_features_new_traffic_assignment_normalized.csv"
 Y_METRIC = "RMSE_Normalized"
-Y_LABEL = "Normalized RMSE"
+X_LABEL = "Intensity"
+Y_LABELS = {
+    "R2": "R2",
+    "MSE": "MSE",
+    "RMSE": "RMSE",
+    "MAE": "MAE",
+    "MSE_Normalized": "MSE",
+    "RMSE_Normalized": "RMSE",
+    "MAE_Normalized": "MAE",
+}
+AXIS_LABEL_SIZE = 12
+LEGEND_FONT_SIZE = 7
+NON_METRIC_COLUMNS = {
+    "Kind",
+    "Random_State",
+    "Model_Type",
+    "Is_Ensemble",
+    "Target_Range",
+}
+DEFAULT_ALL_METRICS = ["R2", "MSE_Normalized", "RMSE_Normalized", "MAE_Normalized"]
 SHOW_SIGNIFICANCE = True
 PAIRWISE_ALPHA = 0.05
 SCENARIOS = ["OD", "2OD", "3OD", "4OD", "5OD", "6OD", "7OD", "8OD", "9OD", "10OD"]
@@ -48,7 +69,7 @@ PALETTE = {
 }
 
 
-def load_metric_results() -> pd.DataFrame:
+def load_metric_results(metric: str) -> pd.DataFrame:
     files = sorted(
         (path for path in OUTPUT_DIR.glob(METRIC_FILE_PATTERN) if "_all_" not in path.name),
         key=lambda p: scenario_sort_key(p.name),
@@ -60,14 +81,32 @@ def load_metric_results() -> pd.DataFrame:
         )
 
     df = pd.concat((pd.read_csv(path) for path in files), ignore_index=True)
-    missing = {"Kind", "Random_State", "Model_Type", Y_METRIC} - set(df.columns)
+    missing = {"Kind", "Random_State", "Model_Type", metric} - set(df.columns)
     if missing:
         raise ValueError(f"Missing required columns: {sorted(missing)}")
 
     df = df[df["Model_Type"].isin(MODELS)].copy()
     df["Kind"] = pd.Categorical(df["Kind"], categories=SCENARIOS, ordered=True)
     df["Model_Type"] = pd.Categorical(df["Model_Type"], categories=MODELS, ordered=True)
-    return df.dropna(subset=["Kind", "Model_Type", Y_METRIC])
+    return df.dropna(subset=["Kind", "Model_Type", metric])
+
+
+def available_metrics(df: pd.DataFrame) -> list[str]:
+    metrics = []
+    for column in df.columns:
+        if column in NON_METRIC_COLUMNS:
+            continue
+        if pd.api.types.is_numeric_dtype(df[column]):
+            metrics.append(column)
+    return metrics
+
+
+def metric_slug(metric: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", metric.lower()).strip("_")
+
+
+def metric_label(metric: str) -> str:
+    return Y_LABELS.get(metric, metric.replace("_Normalized", "").replace("_", " ").lower())
 
 
 def scenario_sort_key(name: str) -> int:
@@ -78,13 +117,13 @@ def scenario_sort_key(name: str) -> int:
     return len(SCENARIOS)
 
 
-def scenario_is_significant(df: pd.DataFrame, scenario: str, alpha: float = 0.05) -> bool:
+def scenario_is_significant(df: pd.DataFrame, scenario: str, metric: str, alpha: float = 0.05) -> bool:
     if stats is None:
         return False
 
     wide = (
         df[df["Kind"] == scenario]
-        .pivot_table(index="Random_State", columns="Model_Type", values=Y_METRIC, observed=False)
+        .pivot_table(index="Random_State", columns="Model_Type", values=metric, observed=False)
         .reindex(columns=MODELS)
         .dropna()
     )
@@ -119,12 +158,12 @@ def p_to_stars(p_value: float) -> str:
     return ""
 
 
-def compute_pairwise_tests(df: pd.DataFrame) -> pd.DataFrame:
+def compute_pairwise_tests(df: pd.DataFrame, metric: str) -> pd.DataFrame:
     rows = []
     for scenario in SCENARIOS:
         wide = (
             df[df["Kind"] == scenario]
-            .pivot_table(index="Random_State", columns="Model_Type", values=Y_METRIC, observed=False)
+            .pivot_table(index="Random_State", columns="Model_Type", values=metric, observed=False)
             .reindex(columns=MODELS)
             .dropna()
         )
@@ -148,6 +187,7 @@ def compute_pairwise_tests(df: pd.DataFrame) -> pd.DataFrame:
             scenario_rows.append(
                 {
                     "Kind": scenario,
+                    "Metric": metric,
                     "Model_A": model_a,
                     "Model_B": model_b,
                     "N": len(wide),
@@ -184,7 +224,7 @@ def add_significance_bar(
     )
     ax.text(
         (x_left + x_right) / 2,
-        y + height * 1.2,
+        y + height * 1.9,
         label,
         ha="center",
         va="bottom",
@@ -195,7 +235,7 @@ def add_significance_bar(
     )
 
 
-def plot_rmse_boxplot(df: pd.DataFrame) -> tuple[Path, Path]:
+def plot_metric_boxplot(df: pd.DataFrame, metric: str) -> tuple[Path, Path, Path]:
     fig, ax = plt.subplots(figsize=(11.8, 3.2))
     fig.patch.set_alpha(0)
 
@@ -206,7 +246,7 @@ def plot_rmse_boxplot(df: pd.DataFrame) -> tuple[Path, Path]:
     for model_idx, model in enumerate(MODELS):
         positions = group_centers + offsets[model_idx]
         data = [
-            df[(df["Kind"] == scenario) & (df["Model_Type"] == model)][Y_METRIC].to_numpy()
+            df[(df["Kind"] == scenario) & (df["Model_Type"] == model)][metric].to_numpy()
             for scenario in SCENARIOS
         ]
         bp = ax.boxplot(
@@ -232,14 +272,17 @@ def plot_rmse_boxplot(df: pd.DataFrame) -> tuple[Path, Path]:
             patch.set_facecolor(PALETTE[model])
             patch.set_alpha(0.86)
 
-    y_min = float(df[Y_METRIC].min())
-    y_max = float(df[Y_METRIC].max())
+    y_min = float(df[metric].min())
+    y_max = float(df[metric].max())
     y_range = y_max - y_min
-    bar_height = y_range * 0.012
-    base_pad = y_range * 0.045
-    bar_step = y_range * 0.045
-    pairwise = compute_pairwise_tests(df)
-    pairwise_path = FIGURE_DIR / "model_normalized_rmse_pairwise_wilcoxon.csv"
+    if y_range == 0:
+        y_range = max(abs(y_max), 1.0) * 0.1
+    bar_height = y_range * 0.016
+    base_pad = y_range * 0.075
+    bar_step = y_range * 0.07
+    slug = metric_slug(metric)
+    pairwise = compute_pairwise_tests(df, metric)
+    pairwise_path = FIGURE_DIR / f"model_{slug}_pairwise_wilcoxon.csv"
     pairwise.to_csv(pairwise_path, index=False)
     significant_counts = []
 
@@ -249,15 +292,16 @@ def plot_rmse_boxplot(df: pd.DataFrame) -> tuple[Path, Path]:
             & (pairwise["P_Adjusted_Holm"] < PAIRWISE_ALPHA)
             & (pairwise["Significance"] != "")
         ].copy()
-        scenario_pairs["Span"] = scenario_pairs.apply(
-            lambda row: abs(MODELS.index(row["Model_A"]) - MODELS.index(row["Model_B"])),
-            axis=1,
-        )
-        scenario_pairs = scenario_pairs.sort_values(["Span", "P_Adjusted_Holm"], ascending=[True, True])
+        if not scenario_pairs.empty:
+            scenario_pairs["Span"] = scenario_pairs.apply(
+                lambda row: abs(MODELS.index(row["Model_A"]) - MODELS.index(row["Model_B"])),
+                axis=1,
+            )
+            scenario_pairs = scenario_pairs.sort_values(["Span", "P_Adjusted_Holm"], ascending=[True, True])
         significant_counts.append(len(scenario_pairs))
 
         if SHOW_SIGNIFICANCE:
-            scenario_max = df[df["Kind"] == scenario][Y_METRIC].max()
+            scenario_max = df[df["Kind"] == scenario][metric].max()
             pair_level = 0
             used_levels: list[tuple[float, float, int]] = []
             for _, row in scenario_pairs.iterrows():
@@ -285,16 +329,19 @@ def plot_rmse_boxplot(df: pd.DataFrame) -> tuple[Path, Path]:
 
     ax.set_xlim(-0.65, len(SCENARIOS) - 0.35)
     max_stack = max(significant_counts) if SHOW_SIGNIFICANCE and significant_counts else 0
-    ax.set_ylim(max(0, y_min - y_range * 0.08), y_max + y_range * (0.18 + 0.045 * max_stack))
+    lower_pad = y_range * 0.08
+    upper_pad = y_range * (0.22 + 0.07 * max_stack)
+    y_lower = max(0, y_min - lower_pad) if y_min >= 0 else y_min - lower_pad
+    ax.set_ylim(y_lower, y_max + upper_pad)
     ax.set_xticks(group_centers)
     ax.set_xticklabels(SCENARIOS, fontsize=10)
-    ax.set_xlabel("Scenarios", fontsize=11, fontweight="bold")
-    ax.set_ylabel(Y_LABEL, fontsize=11, fontweight="bold")
-    ax.tick_params(axis="y", labelsize=9)
+    ax.set_xlabel(X_LABEL, fontsize=AXIS_LABEL_SIZE, fontweight="bold")
+    ax.set_ylabel(metric_label(metric), fontsize=AXIS_LABEL_SIZE, fontweight="bold")
+    ax.tick_params(axis="both", which="major", labelsize=9, width=2.0, length=6)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_linewidth(1.0)
-    ax.spines["bottom"].set_linewidth(1.0)
+    ax.spines["left"].set_linewidth(2.0)
+    ax.spines["bottom"].set_linewidth(2.0)
 
     handles = [
         plt.Line2D(
@@ -311,30 +358,44 @@ def plot_rmse_boxplot(df: pd.DataFrame) -> tuple[Path, Path]:
     ]
     ax.legend(
         handles=handles,
-        loc="lower right",
-        bbox_to_anchor=(1.0, 0.0),
+        loc="upper left",
+        bbox_to_anchor=(0.02, 0.98),
         frameon=False,
-        fontsize=7,
+        fontsize=LEGEND_FONT_SIZE,
         handlelength=0.8,
         handletextpad=0.35,
         borderpad=0.15,
+        borderaxespad=0.0,
     )
 
     plt.tight_layout(pad=0.7)
-    svg_path = FIGURE_DIR / "model_normalized_rmse_boxplot_by_scenario.svg"
-    png_path = FIGURE_DIR / "model_normalized_rmse_boxplot_by_scenario.png"
-    fig.savefig(svg_path, format="svg", dpi=700, transparent=True)
-    fig.savefig(png_path, format="png", dpi=700, transparent=True)
+    svg_path = FIGURE_DIR / f"model_{slug}_boxplot_by_scenario.svg"
+    png_path = FIGURE_DIR / f"model_{slug}_boxplot_by_scenario.png"
+    fig.savefig(svg_path, format="svg", dpi=700, transparent=True, bbox_inches="tight")
+    fig.savefig(png_path, format="png", dpi=700, transparent=True, bbox_inches="tight")
     plt.close(fig)
-    return svg_path, png_path
+    return svg_path, png_path, pairwise_path
 
 
 def main() -> None:
-    df = load_metric_results()
-    svg_path, png_path = plot_rmse_boxplot(df)
-    print(f"Saved: {svg_path}")
-    print(f"Saved: {png_path}")
-    print(f"Saved: {FIGURE_DIR / 'model_normalized_rmse_pairwise_wilcoxon.csv'}")
+    parser = argparse.ArgumentParser(description="Plot grouped model metric boxplots by OD intensity.")
+    parser.add_argument("--metric", default=Y_METRIC, help="Metric column to plot.")
+    parser.add_argument("--all-metrics", action="store_true", help="Plot every numeric metric column in the table.")
+    args = parser.parse_args()
+
+    base_df = load_metric_results(args.metric)
+    if args.all_metrics:
+        metrics = [metric for metric in DEFAULT_ALL_METRICS if metric in base_df.columns]
+    else:
+        metrics = [args.metric]
+    for metric in metrics:
+        if metric not in base_df.columns:
+            raise ValueError(f"Metric '{metric}' not found. Available metrics: {available_metrics(base_df)}")
+        df = base_df.dropna(subset=[metric]).copy()
+        svg_path, png_path, pairwise_path = plot_metric_boxplot(df, metric)
+        print(f"Saved: {svg_path}")
+        print(f"Saved: {png_path}")
+        print(f"Saved: {pairwise_path}")
 
 
 if __name__ == "__main__":

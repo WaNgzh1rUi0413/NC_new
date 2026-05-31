@@ -11,12 +11,13 @@ from matplotlib.collections import LineCollection
 
 
 CITY_ID = 13
+OFFSET_GROUP = "offset_05_00pct"
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ORIGINAL_NODE = ROOT_DIR / "network" / f"{CITY_ID}-original_node.csv"
 ORIGINAL_LINK = ROOT_DIR / "network" / f"{CITY_ID}-original_link.csv"
-REVISE_DIR = ROOT_DIR / "auto_revise" / "output"
-OUT_PATH = ROOT_DIR / "figures" / f"urban_reconstruction_principle_city{CITY_ID}.png"
-OUT_SVG_PATH = ROOT_DIR / "figures" / f"urban_reconstruction_principle_city{CITY_ID}.svg"
+REVISE_DIR = ROOT_DIR / "auto_revise" / "output" / OFFSET_GROUP
+OUT_PATH = ROOT_DIR / "figures" / f"urban_reconstruction_principle_{OFFSET_GROUP}_city{CITY_ID}.png"
+OUT_SVG_PATH = ROOT_DIR / "figures" / f"urban_reconstruction_principle_{OFFSET_GROUP}_city{CITY_ID}.svg"
 
 COLORS = {
     "base_edge": "#000000",
@@ -141,7 +142,7 @@ def add_weighted_lines(
     )
 
 
-def style_axis(ax, nodes: pd.DataFrame, title: str, label: str) -> None:
+def style_axis(ax, nodes: pd.DataFrame, title: str) -> None:
     ax.set_aspect("equal", adjustable="box")
     ax.set_anchor("N")
     pad_x = (nodes["x"].max() - nodes["x"].min()) * 0.045
@@ -153,27 +154,7 @@ def style_axis(ax, nodes: pd.DataFrame, title: str, label: str) -> None:
     for spine in ax.spines.values():
         spine.set_visible(False)
     ax.set_facecolor("white")
-    ax.text(
-        -0.015,
-        1.035,
-        label,
-        transform=ax.transAxes,
-        ha="left",
-        va="bottom",
-        fontsize=8.2,
-        fontweight="bold",
-        color=COLORS["text"],
-    )
-    ax.text(
-        0.055,
-        1.035,
-        title,
-        transform=ax.transAxes,
-        ha="left",
-        va="bottom",
-        fontsize=8.2,
-        color=COLORS["text"],
-    )
+    ax.set_title(title, fontsize=16.4, color="#000000", fontweight="bold", pad=3)
 
 
 def plot_attribute_strategy(
@@ -184,7 +165,6 @@ def plot_attribute_strategy(
     field: str,
     color: str,
     title: str,
-    label: str,
 ) -> None:
     add_line_collection(ax, nodes, original_links, COLORS["base_edge"], 1.24, 1.0)
     n = min(len(original_links), len(revised_links))
@@ -201,7 +181,7 @@ def plot_attribute_strategy(
             mask[top_idx] = True
         changed_links = original_links.iloc[:n].loc[mask].copy()
         add_weighted_lines(ax, nodes, changed_links, np.abs(delta[mask]), color)
-    style_axis(ax, nodes, title, label)
+    style_axis(ax, nodes, title)
 
 
 def plot_topology_strategy(
@@ -212,7 +192,6 @@ def plot_topology_strategy(
     revised_links: pd.DataFrame,
     color: str,
     title: str,
-    label: str,
 ) -> None:
     add_line_collection(ax, revised_nodes, original_links, COLORS["base_edge"], 1.24, 1.0)
     added_links = revised_links.iloc[len(original_links) :].copy()
@@ -230,7 +209,7 @@ def plot_topology_strategy(
             linewidths=0,
             zorder=6,
         )
-    style_axis(ax, revised_nodes, title, label)
+    style_axis(ax, revised_nodes, title)
 
 
 def main() -> None:
@@ -259,8 +238,7 @@ def main() -> None:
         scenarios["modified_capacity"][1],
         "capacity",
         COLORS["capacity"],
-        "Capacity",
-        "a",
+        "Road capacity",
     )
     plot_attribute_strategy(
         axes[0, 1],
@@ -270,7 +248,6 @@ def main() -> None:
         "speed_limit",
         COLORS["speed"],
         "Speed limit",
-        "b",
     )
     plot_topology_strategy(
         axes[1, 0],
@@ -279,8 +256,7 @@ def main() -> None:
         scenarios["modified_degree"][0],
         scenarios["modified_degree"][1],
         COLORS["degree"],
-        "Degree",
-        "c",
+        "Average degree",
     )
     plot_topology_strategy(
         axes[1, 1],
@@ -290,7 +266,6 @@ def main() -> None:
         scenarios["modified_density"][1],
         COLORS["density"],
         "Density",
-        "d",
     )
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)

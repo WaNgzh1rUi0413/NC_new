@@ -83,6 +83,7 @@ int *ShortestPathParent;  // pre list
 // 可调参数
 //*********************************************
 int FIRST_THRU_NODE = 1; // CR1791;Phi1526
+string DataGroup = "";
 // Ensure output directories exist before writing.
 static bool EnsureDir(const std::string &path) {
 #ifdef _WIN32
@@ -96,9 +97,21 @@ static bool EnsureDir(const std::string &path) {
 }
 static string GetDataDir(const string &fileName) {
   if (fileName.find("modified_") != string::npos) {
+    if (!DataGroup.empty()) {
+      return "revised_network/" + DataGroup + "/";
+    }
     return "revised_network/";
   }
   return "network/";
+}
+static string GetIntermediateDataDir(const string &fileName) {
+  return GetDataDir(fileName) + "traffic_assignment_input/";
+}
+static string GetFlowRootDir() {
+  if (!DataGroup.empty()) {
+    return "flow/" + DataGroup;
+  }
+  return "flow";
 }
 //*********************************************
 int InnerIterNum = 1000;
@@ -129,7 +142,7 @@ void ReadData(string fileName) {
   int intData;
   double doubleData;
   int count;
-  string dataDir = GetDataDir(fileName);
+  string dataDir = GetIntermediateDataDir(fileName);
 
   // read fileName_node.tntp
   ifstream nodeFile(dataDir + fileName + "new_node.csv");
@@ -843,25 +856,25 @@ void UE_GPMethod(string fileName) // GP path-based method 求解UE交通分配
     flowSuffix = fileName.substr(suffixPos);
   }
   if (DemandMul == 1.0)
-    flowDir = "flow/flow1";
+    flowDir = GetFlowRootDir() + "/flow1";
   if (DemandMul == 2.0)
-    flowDir = "flow/flow2";
+    flowDir = GetFlowRootDir() + "/flow2";
   if (DemandMul == 3.0)
-    flowDir = "flow/flow3";
+    flowDir = GetFlowRootDir() + "/flow3";
   if (DemandMul == 4.0)
-    flowDir = "flow/flow4";
+    flowDir = GetFlowRootDir() + "/flow4";
   if (DemandMul == 5.0)
-    flowDir = "flow/flow5";
+    flowDir = GetFlowRootDir() + "/flow5";
   if (DemandMul == 6.0)
-    flowDir = "flow/flow6";
+    flowDir = GetFlowRootDir() + "/flow6";
   if (DemandMul == 7.0)
-    flowDir = "flow/flow7";
+    flowDir = GetFlowRootDir() + "/flow7";
   if (DemandMul == 8.0)
-    flowDir = "flow/flow8";
+    flowDir = GetFlowRootDir() + "/flow8";
   if (DemandMul == 9.0)
-    flowDir = "flow/flow9";
+    flowDir = GetFlowRootDir() + "/flow9";
   if (DemandMul == 10.0)
-    flowDir = "flow/flow10";
+    flowDir = GetFlowRootDir() + "/flow10";
 
   if (!flowDir.empty() && !flowSuffix.empty()) {
     flowDir = flowDir + "_" + flowSuffix;
@@ -869,6 +882,7 @@ void UE_GPMethod(string fileName) // GP path-based method 求解UE交通分配
 
   if (!flowDir.empty()) {
     EnsureDir("flow");
+    EnsureDir(GetFlowRootDir());
     EnsureDir(flowDir);
     string filename1 = flowDir + "/" + fileName + "_flow.csv";
     ofile.open(filename1);
@@ -931,14 +945,17 @@ double ObjectiveValue() {
 }
 
 int main(int argc, char *argv[]) {
-  if (argc < 2) {
-    std::cerr << "Usage: " << argv[0] << " <input_string>" << std::endl;
+  if (argc < 3) {
+    std::cerr << "Usage: " << argv[0] << " <input_string> <demand_multiplier> [data_group]" << std::endl;
     return 1;
   }
 
   string fileName(argv[1]); // Phi Birm CR CS
   cout << "////////// " << fileName << " //////////" << endl;
   string dd(argv[2]);
+  if (argc >= 4) {
+    DataGroup = argv[3];
+  }
   DemandMul = stoi(dd);
   ReadData(fileName);
   UE_GPMethod(fileName);

@@ -120,8 +120,8 @@ def save_city_plot(output_path: Path, fig) -> None:
     plt.close(fig)
 
 
-def build_plots(input_dir: Path, output_dir: Path) -> List[Path]:
-    original_path = input_dir / "analysis_original.xlsx"
+def build_plots(input_dir: Path, output_dir: Path, original_dir: Path | None = None) -> List[Path]:
+    original_path = (original_dir or input_dir) / "analysis_original.xlsx"
     if not original_path.exists():
         raise FileNotFoundError(f"Missing original analysis file: {original_path}")
 
@@ -194,12 +194,17 @@ def main() -> None:
     )
     parser.add_argument("--input-dir", type=Path, default=default_input, help="Directory containing analysis_*.xlsx")
     parser.add_argument("--output-dir", type=Path, default=default_output, help="Directory for PNG/PDF figures")
+    parser.add_argument("--offset-group", default="", help="Offset experiment group, e.g. offset_05_00pct")
     args = parser.parse_args()
 
     input_dir = args.input_dir if args.input_dir.is_absolute() else repo_root / args.input_dir
     output_dir = args.output_dir if args.output_dir.is_absolute() else repo_root / args.output_dir
+    original_dir = input_dir
+    if args.offset_group:
+        input_dir = input_dir / args.offset_group
+        output_dir = output_dir / args.offset_group
 
-    created = build_plots(input_dir, output_dir)
+    created = build_plots(input_dir, output_dir, original_dir)
     print(f"Created {len([p for p in created if p.suffix.lower() == '.png'])} PNG files")
     print(f"Combined PDF: {output_dir / 'all_cities_all_methods_normalized_comparison.pdf'}")
 

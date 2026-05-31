@@ -47,8 +47,8 @@ def load_analysis(path: Path) -> pd.DataFrame:
     return data
 
 
-def build_reduction_tables(input_dir: Path) -> Dict[str, pd.DataFrame]:
-    original_path = input_dir / "analysis_original.xlsx"
+def build_reduction_tables(input_dir: Path, original_dir: Path | None = None) -> Dict[str, pd.DataFrame]:
+    original_path = (original_dir or input_dir) / "analysis_original.xlsx"
     if not original_path.exists():
         raise FileNotFoundError(f"Missing original file: {original_path}")
 
@@ -140,12 +140,18 @@ def main() -> None:
     )
     parser.add_argument("--input-dir", type=Path, default=default_input)
     parser.add_argument("--output", type=Path, default=default_output)
+    parser.add_argument("--offset-group", default="", help="Offset experiment group, e.g. offset_05_00pct")
     args = parser.parse_args()
 
     input_dir = args.input_dir if args.input_dir.is_absolute() else repo_root / args.input_dir
     output_path = args.output if args.output.is_absolute() else repo_root / args.output
+    original_dir = input_dir
+    if args.offset_group:
+        input_dir = input_dir / args.offset_group
+        if args.output == default_output:
+            output_path = output_path.with_name(f"{output_path.stem}_{args.offset_group}{output_path.suffix}")
 
-    tables = build_reduction_tables(input_dir)
+    tables = build_reduction_tables(input_dir, original_dir)
     write_workbook(tables, output_path)
     print(f"Saved: {output_path}")
 
