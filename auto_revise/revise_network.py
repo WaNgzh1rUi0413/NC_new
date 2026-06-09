@@ -1,3 +1,4 @@
+import argparse
 import math
 import os
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ import warnings
 warnings.filterwarnings("ignore")
 from visualize_network import visualize_before_after
 from realistic_builder import build_congested_edge_network, build_realistic_network
-from offset_experiments import OFFSET_GROUPS
+from neighbor_experiments import NEIGHBOR_EXPERIMENTS, NODE_OFFSET_FACTOR, derive_random_seed
 
 try:
     from tqdm import tqdm
@@ -51,8 +52,8 @@ class EdgeTemplate:
 class RevisionResult:
     city_id: int
     scenario: str
-    offset_group: str
-    offset_percent: float
+    experiment_group: str
+    neighbor_seed: int
     n_old: int
     e_old: int
     n_new: int
@@ -75,7 +76,7 @@ class RevisionOutput:
     revised_link: str
     scenario: str
     city_id: int
-    offset_group: str
+    experiment_group: str
 
 
 def read_nodes(path: str) -> pd.DataFrame:
@@ -330,8 +331,8 @@ def revise_city(
     city_id: int,
     scenario: str,
     revision_strategy: str = "edge_count",
-    offset_group: str = "offset_05_00pct",
-    node_offset_factor: float = 0.05,
+    experiment_group: str = "neighbor_seed_01",
+    neighbor_seed: int = 101,
 ) -> RevisionOutput:
     node_path = os.path.join(NETWORK_DIR, f"{city_id}-original_node.csv")
     link_path = os.path.join(NETWORK_DIR, f"{city_id}-original_link.csv")
@@ -345,6 +346,7 @@ def revise_city(
     e_old = len(links)
     density_old = 2 * e_old / (n_old * (n_old - 1)) if n_old > 1 else 0.0
     avg_degree_old = 2 * e_old / n_old if n_old > 0 else 0.0
+    random_seed = derive_random_seed(neighbor_seed, city_id, scenario)
     if scenario in {"modified_capacity", "modified_speed_limit"}:
         delta_n = 0
         delta_e = 0
@@ -401,9 +403,10 @@ def revise_city(
                 delta_e,
                 templates,
                 fallback,
-                node_offset_factor=node_offset_factor,
+                node_offset_factor=NODE_OFFSET_FACTOR,
                 max_extra_per_new=MAX_EXTRA_PER_NEW,
                 max_degree=MAX_DEGREE,
+                random_seed=random_seed,
             )
             delta_n = actual_delta_n
             if scenario == "modified_density":
@@ -421,19 +424,20 @@ def revise_city(
                 templates,
                 fallback,
                 candidate_edges=candidates,
-                node_offset_factor=node_offset_factor,
+                node_offset_factor=NODE_OFFSET_FACTOR,
                 max_extra_per_new=MAX_EXTRA_PER_NEW,
                 max_degree=MAX_DEGREE,
+                random_seed=random_seed,
             )
 
     if scenario == "modified_density":
-        out_dir = os.path.join(OUTPUT_DIR, offset_group, "modified_density")
+        out_dir = os.path.join(OUTPUT_DIR, experiment_group, "modified_density")
     elif scenario == "modified_degree":
-        out_dir = os.path.join(OUTPUT_DIR, offset_group, "modified_degree")
+        out_dir = os.path.join(OUTPUT_DIR, experiment_group, "modified_degree")
     elif scenario == "modified_capacity":
-        out_dir = os.path.join(OUTPUT_DIR, offset_group, "modified_capacity")
+        out_dir = os.path.join(OUTPUT_DIR, experiment_group, "modified_capacity")
     else:
-        out_dir = os.path.join(OUTPUT_DIR, offset_group, "modified_speed_limit")
+        out_dir = os.path.join(OUTPUT_DIR, experiment_group, "modified_speed_limit")
     os.makedirs(out_dir, exist_ok=True)
 
     if scenario == "modified_density":
@@ -464,8 +468,8 @@ def revise_city(
     result = RevisionResult(
         city_id=city_id,
         scenario=scenario,
-        offset_group=offset_group,
-        offset_percent=node_offset_factor * 100,
+        experiment_group=experiment_group,
+        neighbor_seed=neighbor_seed,
         n_old=n_old,
         e_old=e_old,
         n_new=n_new,
@@ -487,7 +491,7 @@ def revise_city(
         revised_link=out_link,
         scenario=scenario,
         city_id=city_id,
-        offset_group=offset_group,
+        experiment_group=experiment_group,
     )
 
 
@@ -513,18 +517,47 @@ def choose_city_id() -> int | None:
 
 
 def main() -> None:
-    revision_strategy = choose_revision_strategy()
-    city_id_filter = choose_city_id()
+    parser = argparse.ArgumentParser(description="Generate revised network variants.")
+    parser.add_argument(
+        "--strategy",
+        choices=["edge_count", "congested_edges"],
+        help="Revision strategy. If omitted, prompt interactively.",
+    )
+    parser.add_argument("--city-id", type=int, help="Run one city only.")
+    parser.add_argument("--all-cities", action="store_true", help="Run all available cities without prompting.")
+    parser.add_argument("--skip-plots", action="store_true", help="Skip before/after visualization generation.")
+    parser.add_argument("--plots-only", action="store_true", help="Generate visualizations from existing revised CSV files.")
+    parser.add_argument(
+        "--experiment-group",
+        choices=[experiment_group for experiment_group, _ in NEIGHBOR_EXPERIMENTS],
+        help="Run one neighbor-seed experiment group only.",
+    )
+    args = parser.parse_args()
+
+    if args.city_id is not None and args.all_cities:
+        parser.error("--city-id and --all-cities cannot be used together")
+
+    revision_strategy = args.strategy or choose_revision_strategy()
+    if args.all_cities:
+        city_id_filter = None
+    elif args.city_id is not None:
+        city_id_filter = args.city_id
+    else:
+        city_id_filter = choose_city_id()
     print(f"Revision strategy: {revision_strategy}")
     if city_id_filter is None:
         print("City selection: all")
     else:
         print(f"City selection: {city_id_filter}")
+    if args.experiment_group is None:
+        print("Experiment group selection: all")
+    else:
+        print(f"Experiment group selection: {args.experiment_group}")
 
     results: List[RevisionResult] = []
     outputs: List[RevisionOutput] = []
 
-    tasks: List[Tuple[int, str, str, float]] = []
+    tasks: List[Tuple[int, str, str, int]] = []
     city_ids = [city_id_filter] if city_id_filter is not None else range(1, 141)
     for city_id in city_ids:
         node_path = os.path.join(NETWORK_DIR, f"{city_id}-original_node.csv")
@@ -532,21 +565,43 @@ def main() -> None:
         flow_path = find_flow_path(city_id)
         if not (os.path.exists(node_path) and os.path.exists(link_path) and os.path.exists(flow_path)):
             continue
-        for offset_group, node_offset_factor in OFFSET_GROUPS:
+        for experiment_group, neighbor_seed in NEIGHBOR_EXPERIMENTS:
+            if args.experiment_group is not None and experiment_group != args.experiment_group:
+                continue
             for scenario in [
                 "modified_density",
                 "modified_degree",
                 "modified_capacity",
                 "modified_speed_limit",
             ]:
-                tasks.append((city_id, scenario, offset_group, node_offset_factor))
-    for city_id, scenario, offset_group, node_offset_factor in tqdm(tasks, desc="Revising", unit="case"):
+                tasks.append((city_id, scenario, experiment_group, neighbor_seed))
+
+    if args.plots_only:
+        for city_id, scenario, experiment_group, _ in tqdm(tasks, desc="Plotting", unit="plot"):
+            revised_node = os.path.join(OUTPUT_DIR, experiment_group, scenario, f"{city_id}-{scenario}_node.csv")
+            revised_link = os.path.join(OUTPUT_DIR, experiment_group, scenario, f"{city_id}-{scenario}_link.csv")
+            if not (os.path.exists(revised_node) and os.path.exists(revised_link)):
+                continue
+            vis_name = f"{city_id}-{scenario}.png"
+            vis_path = os.path.join(VIS_DIR, experiment_group, scenario, vis_name)
+            visualize_before_after(
+                os.path.join(NETWORK_DIR, f"{city_id}-original_node.csv"),
+                os.path.join(NETWORK_DIR, f"{city_id}-original_link.csv"),
+                find_flow_path(city_id),
+                revised_node,
+                revised_link,
+                vis_path,
+                f"{city_id} {scenario}",
+            )
+        return
+
+    for city_id, scenario, experiment_group, neighbor_seed in tqdm(tasks, desc="Revising", unit="case"):
         output = revise_city(
             city_id,
             scenario,
             revision_strategy,
-            offset_group=offset_group,
-            node_offset_factor=node_offset_factor,
+            experiment_group=experiment_group,
+            neighbor_seed=neighbor_seed,
         )
         results.append(output.result)
         outputs.append(output)
@@ -560,18 +615,19 @@ def main() -> None:
         )
         return
 
-    for output in tqdm(outputs, desc="Plotting", unit="plot"):
-        vis_name = f"{output.city_id}-{output.scenario}.png"
-        vis_path = os.path.join(VIS_DIR, output.offset_group, output.scenario, vis_name)
-        visualize_before_after(
-            output.original_node,
-            output.original_link,
-            find_flow_path(output.city_id),
-            output.revised_node,
-            output.revised_link,
-            vis_path,
-            f"{output.city_id} {output.scenario}",
-        )
+    if not args.skip_plots:
+        for output in tqdm(outputs, desc="Plotting", unit="plot"):
+            vis_name = f"{output.city_id}-{output.scenario}.png"
+            vis_path = os.path.join(VIS_DIR, output.experiment_group, output.scenario, vis_name)
+            visualize_before_after(
+                output.original_node,
+                output.original_link,
+                find_flow_path(output.city_id),
+                output.revised_node,
+                output.revised_link,
+                vis_path,
+                f"{output.city_id} {output.scenario}",
+            )
 
     summary = pd.DataFrame([r.__dict__ for r in results])
     tol = 1e-6
@@ -579,7 +635,10 @@ def main() -> None:
     summary["avg_degree_match"] = (summary["avg_degree_new"] - summary["avg_degree_old"]).abs() <= tol
     summary["delta_e_match"] = summary["delta_e_actual"] == summary["delta_e"]
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-    summary_path = os.path.join(OUTPUT_DIR, "revision_summary.csv")
+    summary_name = "revision_summary.csv"
+    if args.experiment_group is not None:
+        summary_name = f"revision_summary_{args.experiment_group}.csv"
+    summary_path = os.path.join(OUTPUT_DIR, summary_name)
     summary.to_csv(summary_path, index=False)
 
 

@@ -140,16 +140,16 @@ def main() -> None:
     )
     parser.add_argument("--input-dir", type=Path, default=default_input)
     parser.add_argument("--output", type=Path, default=default_output)
-    parser.add_argument("--offset-group", default="", help="Offset experiment group, e.g. offset_05_00pct")
+    parser.add_argument("--experiment-group", default="", help="Experiment group, e.g. neighbor_seed_01")
     args = parser.parse_args()
 
     input_dir = args.input_dir if args.input_dir.is_absolute() else repo_root / args.input_dir
     output_path = args.output if args.output.is_absolute() else repo_root / args.output
     original_dir = input_dir
-    if args.offset_group:
-        input_dir = input_dir / args.offset_group
+    if args.experiment_group:
+        input_dir = input_dir / args.experiment_group
         if args.output == default_output:
-            output_path = output_path.with_name(f"{output_path.stem}_{args.offset_group}{output_path.suffix}")
+            output_path = output_path.with_name(f"{output_path.stem}_{args.experiment_group}{output_path.suffix}")
 
     tables = build_reduction_tables(input_dir, original_dir)
     write_workbook(tables, output_path)

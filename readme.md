@@ -135,9 +135,9 @@ Windows 批处理会并行处理彼此独立的网络。第三个参数用于控
 输出通常进入 `flow/` 或改造方案对应的流量目录，后续由碳排放模块读取。
 
 交通分配生成的中间输入文件统一放在 `network/traffic_assignment_input/` 或
-`revised_network/offset_XX_XXpct/traffic_assignment_input/`，包括 `new_node.csv`、
+`revised_network/neighbor_seed_XX/traffic_assignment_input/`，包括 `new_node.csv`、
 `new_link.csv` 和 `new_od.csv`。改造网络的流量结果进入
-`flow/offset_XX_XXpct/flowN_<scenario>/`。
+`flow/neighbor_seed_XX/flowN_<scenario>/`。
 
 ## 6. 碳排放计算模块：`carbon_emission_cal/`
 
@@ -233,14 +233,14 @@ python feature_importance.py
 | `modified_degree` | 调整平均度或局部连边结构。 |
 | `congested_edges` / `edge_count` | 面向拥堵边数量和边数变化的策略测试。 |
 
-拓扑改造中新增节点相对原道路中点的垂直偏移量会测试 10 组，从道路长度的
-`5%` 到 `15%` 等距取值。目录名为 `offset_05_00pct`、`offset_06_11pct`、
-`offset_07_22pct`、`offset_08_33pct`、`offset_09_44pct`、`offset_10_56pct`、
-`offset_11_67pct`、`offset_12_78pct`、`offset_13_89pct` 和 `offset_15_00pct`。
+拓扑改造中新增节点相对原道路中点的垂直偏移量固定为道路长度的 `10%`。
+对于新增节点的附加邻接边，程序从半径范围内的可用节点中按距离加权无放回抽样，
+权重为 `exp(-3 * distance / radius)`。距离越近，连接概率越高。
 
-自动改造输出进入 `auto_revise/output/offset_XX_XXpct/<scenario>/`，筛选后同步到
-`revised_network/offset_XX_XXpct/`。K-center revised 模式、交通分配和碳排放
-pipeline 均按相同 offset 子目录继续处理，避免不同偏移实验相互覆盖。
+实验使用 10 组可复现种子，目录名为 `neighbor_seed_01` 到 `neighbor_seed_10`。
+自动改造输出进入 `auto_revise/output/neighbor_seed_XX/<scenario>/`，筛选后同步到
+`revised_network/neighbor_seed_XX/`。K-center revised 模式、交通分配和碳排放
+pipeline 均按相同 seed 子目录继续处理。
 
 ## 9. 聚类与统计分析模块
 

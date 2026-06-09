@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 
 import matplotlib
 
@@ -10,22 +11,22 @@ import pandas as pd
 from matplotlib.collections import LineCollection
 
 
-CITY_ID = 13
-OFFSET_GROUP = "offset_05_00pct"
+CITY_ID = int(os.getenv("URBAN_RECONSTRUCTION_CITY_ID", "68"))
+EXPERIMENT_GROUP = os.getenv("URBAN_RECONSTRUCTION_EXPERIMENT_GROUP", "neighbor_seed_01")
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ORIGINAL_NODE = ROOT_DIR / "network" / f"{CITY_ID}-original_node.csv"
 ORIGINAL_LINK = ROOT_DIR / "network" / f"{CITY_ID}-original_link.csv"
-REVISE_DIR = ROOT_DIR / "auto_revise" / "output" / OFFSET_GROUP
-OUT_PATH = ROOT_DIR / "figures" / f"urban_reconstruction_principle_{OFFSET_GROUP}_city{CITY_ID}.png"
-OUT_SVG_PATH = ROOT_DIR / "figures" / f"urban_reconstruction_principle_{OFFSET_GROUP}_city{CITY_ID}.svg"
+OUT_PATH = ROOT_DIR / "figures" / f"urban_reconstruction_principle_{EXPERIMENT_GROUP}_city{CITY_ID}.png"
+OUT_SVG_PATH = ROOT_DIR / "figures" / f"urban_reconstruction_principle_{EXPERIMENT_GROUP}_city{CITY_ID}.svg"
+AUTO_ROTATE_TO_HORIZONTAL = True
 
 COLORS = {
     "base_edge": "#000000",
     "base_node": "#4B5563",
-    "capacity": "#3B6FB6",
-    "speed": "#55A868",
-    "degree": "#8E6BBE",
-    "density": "#C44E52",
+    "capacity": "#0d898a",
+    "speed": "#7b68ee",
+    "degree": "#e18283",
+    "density": "#f9cc52",
     "new_node": "#202124",
     "text": "#1F2933",
     "muted": "#6B7280",
@@ -71,6 +72,74 @@ def normalize_nodes(nodes: pd.DataFrame, x0: float, y0: float) -> pd.DataFrame:
     nodes = nodes.copy()
     nodes["x"] = (nodes["x"] - x0) / 1000.0
     nodes["y"] = (nodes["y"] - y0) / 1000.0
+    return nodes
+
+
+def rotation_angle_to_horizontal(nodes: pd.DataFrame) -> float:
+    if not AUTO_ROTATE_TO_HORIZONTAL:
+        return 0.0
+    coords = nodes[["x", "y"]].to_numpy(dtype=float)
+    coords = coords - coords.mean(axis=0)
+    covariance = np.cov(coords, rowvar=False)
+    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+    principal_axis = eigenvectors[:, np.argmax(eigenvalues)]
+    angle = float(np.arctan2(principal_axis[1], principal_axis[0]))
+    if angle > np.pi / 2:
+        angle -= np.pi
+    elif angle < -np.pi / 2:
+        angle += np.pi
+    pca_rotation = -angle
+    coarse_nodes = rotate_nodes(nodes, pca_rotation)
+    bottom_angle = bottom_edge_angle(coarse_nodes)
+    return pca_rotation - bottom_angle
+
+
+def bottom_edge_angle(nodes: pd.DataFrame, bin_count: int = 20) -> float:
+    x = nodes["x"].to_numpy(dtype=float)
+    y = nodes["y"].to_numpy(dtype=float)
+    x_min = float(np.nanmin(x))
+    x_max = float(np.nanmax(x))
+    if not np.isfinite(x_min) or not np.isfinite(x_max) or abs(x_max - x_min) < 1e-9:
+        return 0.0
+
+    lower_points = []
+    bins = np.linspace(x_min, x_max, bin_count + 1)
+    for left, right in zip(bins[:-1], bins[1:]):
+        if right == bins[-1]:
+            mask = (x >= left) & (x <= right)
+        else:
+            mask = (x >= left) & (x < right)
+        if not np.any(mask):
+            continue
+        local_idx = np.argmin(y[mask])
+        local_x = x[mask][local_idx]
+        local_y = y[mask][local_idx]
+        lower_points.append((local_x, local_y))
+
+    if len(lower_points) < 3:
+        return 0.0
+
+    lower = np.asarray(lower_points, dtype=float)
+    central = lower[(lower[:, 0] >= np.quantile(lower[:, 0], 0.10)) & (lower[:, 0] <= np.quantile(lower[:, 0], 0.90))]
+    if len(central) >= 3:
+        lower = central
+
+    slope, _ = np.polyfit(lower[:, 0], lower[:, 1], 1)
+    return float(np.arctan(slope))
+
+
+def rotate_nodes(nodes: pd.DataFrame, angle: float) -> pd.DataFrame:
+    nodes = nodes.copy()
+    if abs(angle) < 1e-9:
+        return nodes
+    center_x = nodes["x"].mean()
+    center_y = nodes["y"].mean()
+    x = nodes["x"] - center_x
+    y = nodes["y"] - center_y
+    cos_angle = np.cos(angle)
+    sin_angle = np.sin(angle)
+    nodes["x"] = x * cos_angle - y * sin_angle + center_x
+    nodes["y"] = x * sin_angle + y * cos_angle + center_y
     return nodes
 
 
@@ -144,17 +213,17 @@ def add_weighted_lines(
 
 def style_axis(ax, nodes: pd.DataFrame, title: str) -> None:
     ax.set_aspect("equal", adjustable="box")
-    ax.set_anchor("N")
-    pad_x = (nodes["x"].max() - nodes["x"].min()) * 0.045
-    pad_y = (nodes["y"].max() - nodes["y"].min()) * 0.045
+    ax.set_anchor("C")
+    pad_x = (nodes["x"].max() - nodes["x"].min()) * 0.012
+    pad_y = (nodes["y"].max() - nodes["y"].min()) * 0.012
     ax.set_xlim(nodes["x"].min() - pad_x, nodes["x"].max() + pad_x)
     ax.set_ylim(nodes["y"].min() - pad_y, nodes["y"].max() + pad_y)
     ax.set_xticks([])
     ax.set_yticks([])
     for spine in ax.spines.values():
         spine.set_visible(False)
-    ax.set_facecolor("white")
-    ax.set_title(title, fontsize=16.4, color="#000000", fontweight="bold", pad=3)
+    ax.set_facecolor("none")
+    ax.set_title(title, fontsize=16.4, color="#000000", fontweight="bold", pad=11)
 
 
 def plot_attribute_strategy(
@@ -217,19 +286,23 @@ def main() -> None:
     x0 = original_nodes_raw["x"].min()
     y0 = original_nodes_raw["y"].min()
     original_nodes = normalize_nodes(original_nodes_raw, x0, y0)
+    rotate_angle = rotation_angle_to_horizontal(original_nodes)
+    original_nodes = rotate_nodes(original_nodes, rotate_angle)
     original_links = read_links(ORIGINAL_LINK)
 
     scenarios = {}
     for scenario in ["modified_capacity", "modified_speed_limit", "modified_degree", "modified_density"]:
-        node_path = REVISE_DIR / scenario / f"{CITY_ID}-{scenario}_node.csv"
-        link_path = REVISE_DIR / scenario / f"{CITY_ID}-{scenario}_link.csv"
+        scenario_dir = ROOT_DIR / "auto_revise" / "output" / scenario
+        node_path = scenario_dir / f"{CITY_ID}-{scenario}_node.csv"
+        link_path = scenario_dir / f"{CITY_ID}-{scenario}_link.csv"
         nodes = normalize_nodes(read_nodes(node_path), x0, y0)
+        nodes = rotate_nodes(nodes, rotate_angle)
         links = read_links(link_path)
         scenarios[scenario] = (nodes, links)
 
-    fig, axes = plt.subplots(2, 2, figsize=(7.2, 6.1), constrained_layout=True)
-    fig.set_constrained_layout_pads(w_pad=0.025, h_pad=0.025, wspace=0.035, hspace=0.045)
-    fig.patch.set_facecolor("white")
+    fig, axes = plt.subplots(2, 2, figsize=(8.25, 5.65), constrained_layout=False)
+    fig.subplots_adjust(left=0.020, right=0.980, bottom=0.025, top=0.900, wspace=0.035, hspace=0.340)
+    fig.patch.set_alpha(0)
 
     plot_attribute_strategy(
         axes[0, 0],
@@ -269,8 +342,8 @@ def main() -> None:
     )
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(OUT_PATH, dpi=300, bbox_inches="tight", facecolor="white")
-    fig.savefig(OUT_SVG_PATH, bbox_inches="tight", facecolor="white")
+    fig.savefig(OUT_PATH, dpi=300, bbox_inches="tight", transparent=True)
+    fig.savefig(OUT_SVG_PATH, bbox_inches="tight", transparent=True)
     plt.close(fig)
     print(f"Saved to: {OUT_PATH}")
     print(f"Saved to: {OUT_SVG_PATH}")

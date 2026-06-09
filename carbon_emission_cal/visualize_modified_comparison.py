@@ -194,15 +194,15 @@ def main() -> None:
     )
     parser.add_argument("--input-dir", type=Path, default=default_input, help="Directory containing analysis_*.xlsx")
     parser.add_argument("--output-dir", type=Path, default=default_output, help="Directory for PNG/PDF figures")
-    parser.add_argument("--offset-group", default="", help="Offset experiment group, e.g. offset_05_00pct")
+    parser.add_argument("--experiment-group", default="", help="Experiment group, e.g. neighbor_seed_01")
     args = parser.parse_args()
 
     input_dir = args.input_dir if args.input_dir.is_absolute() else repo_root / args.input_dir
     output_dir = args.output_dir if args.output_dir.is_absolute() else repo_root / args.output_dir
     original_dir = input_dir
-    if args.offset_group:
-        input_dir = input_dir / args.offset_group
-        output_dir = output_dir / args.offset_group
+    if args.experiment_group:
+        input_dir = input_dir / args.experiment_group
+        output_dir = output_dir / args.experiment_group
 
     created = build_plots(input_dir, output_dir, original_dir)
     print(f"Created {len([p for p in created if p.suffix.lower() == '.png'])} PNG files")

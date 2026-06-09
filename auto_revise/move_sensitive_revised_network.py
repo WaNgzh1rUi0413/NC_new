@@ -33,14 +33,14 @@ def city_id_from_result_file(path: Path) -> int | None:
 
 
 def iter_result_csvs(source_root: Path) -> Iterable[Tuple[str, Path]]:
-    for offset_dir in source_root.glob("offset_*pct"):
-        if not offset_dir.is_dir():
+    for experiment_dir in source_root.glob("neighbor_seed_*"):
+        if not experiment_dir.is_dir():
             continue
-        for scenario_dir in offset_dir.iterdir():
+        for scenario_dir in experiment_dir.iterdir():
             if not scenario_dir.is_dir() or scenario_dir.name == "visualizations":
                 continue
             for path in scenario_dir.glob("*.csv"):
-                yield offset_dir.name, path
+                yield experiment_dir.name, path
 
 
 def copy_sensitive_results(
@@ -55,13 +55,13 @@ def copy_sensitive_results(
     copied = 0
     matched = 0
 
-    for offset_group, src_path in iter_result_csvs(source_root):
+    for experiment_group, src_path in iter_result_csvs(source_root):
         city_id = city_id_from_result_file(src_path)
         if city_id not in city_ids:
             continue
 
         matched += 1
-        dest_path = dest_root / offset_group / src_path.name
+        dest_path = dest_root / experiment_group / src_path.name
 
         print(f"{'Would copy' if dry_run else 'Copy'}: {src_path} -> {dest_path}")
         if not dry_run:

@@ -27,6 +27,29 @@ def _free_flow_time(length: float, speed_limit: float, fallback: float) -> float
     return float(fallback)
 
 
+def _realistic_extra_edge_radius(nodes: pd.DataFrame, links: pd.DataFrame, diag: float) -> float:
+    coord = nodes.set_index("node_id")[["x", "y"]]
+    lengths: List[float] = []
+    for u, v in links[["from", "to"]].values:
+        u = int(u)
+        v = int(v)
+        if u not in coord.index or v not in coord.index:
+            continue
+        length = _euclidean_length(coord, u, v)
+        if length > 0:
+            lengths.append(length)
+
+    if not lengths:
+        return max(1.0, diag * 0.05)
+
+    length_values = np.asarray(lengths, dtype=float)
+    median_length = float(np.median(length_values))
+    q90_length = float(np.quantile(length_values, 0.90))
+    local_cap = max(1.0, median_length * 3.0, q90_length * 1.5)
+    city_cap = max(1.0, diag * 0.12)
+    return min(local_cap, city_cap)
+
+
 def _build_degree_map(links: pd.DataFrame) -> Dict[int, int]:
     degree_map: Dict[int, int] = {}
     seen_edges = set()
@@ -99,6 +122,26 @@ def _target_order_for_point(
     return preferred_targets + ordered_targets, dist_map
 
 
+def _weighted_target_order(
+    targets: Iterable[int],
+    dist_map: Dict[int, float],
+    radius: float,
+    rng: np.random.Generator,
+) -> List[int]:
+    remaining = list(dict.fromkeys(int(target) for target in targets))
+    ordered: List[int] = []
+    scale = max(float(radius), 1e-9)
+    while remaining:
+        distances = np.array([dist_map.get(target, float("inf")) for target in remaining], dtype=float)
+        weights = np.exp(-3.0 * distances / scale)
+        if not np.isfinite(weights).all() or weights.sum() <= 0:
+            weights = np.ones(len(remaining), dtype=float)
+        probabilities = weights / weights.sum()
+        selected_idx = int(rng.choice(len(remaining), p=probabilities))
+        ordered.append(remaining.pop(selected_idx))
+    return ordered
+
+
 def _has_available_target(
     ordered_targets: List[int],
     dist_map: Dict[int, float],
@@ -134,6 +177,7 @@ def _add_edges_for_new_node(
     fallback: object,
     max_degree: int,
     max_to_add: int,
+    rng: np.random.Generator,
 ) -> Tuple[List[List[float]], int]:
     if max_to_add <= 0:
         return [], 0
@@ -146,13 +190,16 @@ def _add_edges_for_new_node(
     used_targets = set()
 
     for radius in radii:
-        for target in ordered_targets:
+        eligible_targets = [
+            target
+            for target in ordered_targets
+            if target != new_id
+            and target not in used_targets
+            and dist_map.get(target, float("inf")) <= radius
+        ]
+        for target in _weighted_target_order(eligible_targets, dist_map, radius, rng):
             if added >= max_to_add:
                 return new_rows, added
-            if target == new_id or target in used_targets:
-                continue
-            if dist_map.get(target, float("inf")) > radius:
-                continue
             key = _edge_key(new_id, target)
             if key in edge_set:
                 continue
@@ -246,7 +293,7 @@ def _split_edges_for_nodes(
     candidates: List[Tuple[int, int, float]],
     delta_n: int,
     max_split_per_edge: int = 0,
-    node_offset_factor: float = 0.05,
+    node_offset_factor: float = 0.10,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, List[int], Dict[int, Tuple[int, int]], int]:
     nodes = nodes.copy()
     links = links.copy()
@@ -427,6 +474,7 @@ def _add_local_edges(
     per_new_added: Dict[int, int],
     degree_map: Dict[int, int],
     max_degree: int,
+    rng: np.random.Generator,
 ) -> Tuple[pd.DataFrame, int]:
     if extra_edges <= 0 or not new_ids:
         return links, 0
@@ -461,10 +509,24 @@ def _add_local_edges(
             preferred.discard(new_id)
             if preferred:
                 pref_idx = [np.where(all_nodes == t)[0][0] for t in preferred if t in set(all_nodes)]
-                pref_idx.sort(key=lambda i: dists[i])
-                preferred_targets = [int(all_nodes[i]) for i in pref_idx]
+                dist_map = {int(all_nodes[i]): float(dists[i]) for i in range(len(all_nodes))}
+                preferred_targets = _weighted_target_order(
+                    [int(all_nodes[i]) for i in pref_idx],
+                    dist_map,
+                    radius,
+                    rng,
+                )
 
-        order = np.argsort(dists)
+        dist_map = {int(all_nodes[i]): float(dists[i]) for i in range(len(all_nodes))}
+        order = [
+            int(np.where(all_nodes == target)[0][0])
+            for target in _weighted_target_order(
+                [int(all_nodes[i]) for i in np.where(dists <= radius)[0]],
+                dist_map,
+                radius,
+                rng,
+            )
+        ]
 
         count = per_new_added.get(new_id, 0)
         if max_per_new > 0 and count >= max_per_new:
@@ -566,6 +628,7 @@ def _add_global_edges(
     per_new_added: Dict[int, int],
     degree_map: Dict[int, int],
     max_degree: int,
+    rng: np.random.Generator,
 ) -> Tuple[pd.DataFrame, int]:
     if extra_edges <= 0 or not new_ids:
         return links, 0
@@ -599,10 +662,21 @@ def _add_global_edges(
             preferred.discard(new_id)
             if preferred:
                 pref_idx = [np.where(all_nodes == t)[0][0] for t in preferred if t in set(all_nodes)]
-                pref_idx.sort(key=lambda i: dists[i])
-                preferred_targets = [int(all_nodes[i]) for i in pref_idx]
+                dist_map = {int(all_nodes[i]): float(dists[i]) for i in range(len(all_nodes))}
+                radius = max(float(dists.max()), 1.0)
+                preferred_targets = _weighted_target_order(
+                    [int(all_nodes[i]) for i in pref_idx],
+                    dist_map,
+                    radius,
+                    rng,
+                )
 
-        order = np.argsort(dists)
+        dist_map = {int(all_nodes[i]): float(dists[i]) for i in range(len(all_nodes))}
+        radius = max(float(dists.max()), 1.0)
+        order = [
+            int(np.where(all_nodes == target)[0][0])
+            for target in _weighted_target_order(all_nodes, dist_map, radius, rng)
+        ]
 
         count = per_new_added.get(new_id, 0)
         if max_per_new > 0 and count >= max_per_new:
@@ -698,10 +772,12 @@ def build_realistic_network(
     fallback: object,
     candidate_edges: Optional[List[Tuple[int, int, float]]] = None,
     radius_factor: float = 0.05,
-    node_offset_factor: float = 0.05,
+    node_offset_factor: float = 0.10,
     max_extra_per_new: int = 3,
     max_degree: int = 4,
+    random_seed: int = 0,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, int]:
+    rng = np.random.default_rng(random_seed)
     if candidate_edges:
         candidates = candidate_edges
     else:
@@ -879,6 +955,7 @@ def build_realistic_network(
                 fallback,
                 max_degree,
                 allowed_extra,
+                rng,
             )
             if added_rows:
                 new_edge_rows.extend(added_rows)
@@ -927,6 +1004,7 @@ def build_realistic_network(
                     fallback,
                     max_degree,
                     allowed,
+                    rng,
                 )
                 if added_rows:
                     extra_edge_rows.extend(added_rows)
@@ -957,10 +1035,12 @@ def build_congested_edge_network(
     templates: Dict[int, object],
     fallback: object,
     radius_factor: float = 0.05,
-    node_offset_factor: float = 0.05,
+    node_offset_factor: float = 0.10,
     max_extra_per_new: int = 3,
     max_degree: int = 4,
+    random_seed: int = 0,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, int, int]:
+    rng = np.random.default_rng(random_seed)
     nodes_updated = nodes.copy()
     links_updated = links.copy()
     coord = nodes_updated.set_index("node_id")[["x", "y"]]
@@ -980,7 +1060,12 @@ def build_congested_edge_network(
         diag = float(np.linalg.norm(xy.max(axis=0) - xy.min(axis=0)))
     else:
         diag = 1.0
-    radii = [max(1.0, diag * radius_factor * scale) for scale in [1.0, 2.0, 4.0, 8.0]]
+    extra_edge_radius = _realistic_extra_edge_radius(nodes_updated, links_updated, diag)
+    split_radius = max(1.0, diag * radius_factor)
+    radii = [
+        max(1.0, min(extra_edge_radius, split_radius * scale))
+        for scale in [1.0, 1.5, 2.0, 3.0]
+    ]
 
     if max_degree > 0 and max_degree < 2:
         return nodes_updated, links_updated, 0, 0
@@ -1114,28 +1199,13 @@ def build_congested_edge_network(
             per_new_added,
             degree_map,
             max_degree,
+            rng,
         )
         edges_added += added
         remaining_edges -= added
         if remaining_edges <= 0:
             break
 
-        links_updated, added = _add_global_edges(
-            nodes_updated,
-            links_updated,
-            new_ids,
-            remaining_edges,
-            templates,
-            fallback,
-            max_extra_per_new,
-            split_map,
-            neighbor_map,
-            per_new_added,
-            degree_map,
-            max_degree,
-        )
-        edges_added += added
-        remaining_edges -= added
         if remaining_edges == before:
             break
 

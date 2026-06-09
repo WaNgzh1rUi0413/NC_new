@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(python -u visualizers\\\\reconstruction_flow_comparison.py --city-id 68)"
+    ]
+  }
+}

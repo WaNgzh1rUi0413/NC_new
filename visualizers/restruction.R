@@ -35,25 +35,41 @@ extract_legend <- function(plot) {
 script_dir <- get_script_dir()
 project_root <- normalizePath(file.path(script_dir, ".."), winslash = "/", mustWork = TRUE)
 input_dir <- file.path(project_root, "carbon_emission_cal", "output")
-offset_group <- Sys.getenv("RECONSTRUCTION_OFFSET_GROUP", "offset_05_00pct")
-modified_input_dir <- file.path(input_dir, offset_group)
-output_dir <- file.path(project_root, "figures", "reconstruction", offset_group)
-rdata_path <- file.path(script_dir, "dp_scripts", offset_group, "reconstruction_input.RData")
+experiment_group <- trimws(Sys.getenv("RECONSTRUCTION_EXPERIMENT_GROUP", ""))
+experiment_groups_env <- trimws(Sys.getenv("RECONSTRUCTION_EXPERIMENT_GROUPS", ""))
+if (experiment_groups_env != "") {
+  experiment_groups <- trimws(strsplit(experiment_groups_env, ",", fixed = TRUE)[[1]])
+} else if (experiment_group != "") {
+  experiment_groups <- experiment_group
+} else {
+  experiment_groups <- basename(list.dirs(input_dir, recursive = FALSE, full.names = TRUE))
+  experiment_groups <- sort(experiment_groups[grepl("^neighbor_seed_[0-9]+$", experiment_groups)])
+}
+if (length(experiment_groups) == 0) {
+  stop("No neighbor-seed experiment groups found in: ", input_dir)
+}
+
+experiment_label <- if (length(experiment_groups) == 1) experiment_groups[[1]] else "neighbor_seed_summary"
+output_dir <- file.path(project_root, "figures", "reconstruction", experiment_label)
 
 if (!dir.exists(output_dir)) {
   dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 }
-if (!dir.exists(dirname(rdata_path))) {
-  dir.create(dirname(rdata_path), recursive = TRUE, showWarnings = FALSE)
-}
 
-input_files <- c(
-  original = file.path(input_dir, "analysis_original.xlsx"),
-  modified_capacity = file.path(modified_input_dir, "analysis_modified_capacity.xlsx"),
-  modified_degree = file.path(modified_input_dir, "analysis_modified_degree.xlsx"),
-  modified_density = file.path(modified_input_dir, "analysis_modified_density.xlsx"),
-  modified_speed_limit = file.path(modified_input_dir, "analysis_modified_speed_limit.xlsx")
+modified_treats <- c(
+  "modified_capacity",
+  "modified_degree",
+  "modified_density",
+  "modified_speed_limit"
 )
+original_file <- file.path(input_dir, "analysis_original.xlsx")
+modified_files <- unlist(lapply(experiment_groups, function(experiment_group) {
+  stats::setNames(
+    file.path(input_dir, experiment_group, paste0("analysis_", modified_treats, ".xlsx")),
+    paste(experiment_group, modified_treats, sep = "::")
+  )
+}))
+input_files <- c(original = original_file, modified_files)
 city_meta_path <- file.path(project_root, "data", "\u6570\u636e_0307.xlsx")
 
 missing_files <- input_files[!file.exists(input_files)]
@@ -71,6 +87,13 @@ my_colors <- c(
   modified_degree = "#e18283",
   modified_density = "#f9cc52",
   modified_speed_limit = "#7b68ee"
+)
+legend_labels <- c(
+  original = "original",
+  modified_capacity = "modified-road capacity",
+  modified_degree = "modified-average degree",
+  modified_density = "modified-density",
+  modified_speed_limit = "modified-speed limit"
 )
 
 city_meta <- read_excel(city_meta_path, sheet = "Sheet3")
@@ -113,7 +136,7 @@ make_city_y_scale <- function(values) {
 }
 
 # --- 3. 读取数据并写入 RData ---
-read_analysis <- function(path, treat) {
+read_analysis <- function(path, treat, experiment_group) {
   df <- read_excel(path)
   normalized_cols <- grep("^Normalized_[0-9]+OD$", names(df), value = TRUE)
   if (!"City" %in% names(df) || length(normalized_cols) == 0) {
@@ -123,10 +146,20 @@ read_analysis <- function(path, treat) {
 
   df <- df[, c("City", normalized_cols)]
   df$treat <- treat
+  df$experiment_group <- experiment_group
   df
 }
 
-input_data <- mapply(read_analysis, input_files, names(input_files), SIMPLIFY = FALSE)
+input_data <- list(read_analysis(original_file, "original", "original"))
+for (experiment_group in experiment_groups) {
+  for (treat in modified_treats) {
+    input_data[[length(input_data) + 1]] <- read_analysis(
+      file.path(input_dir, experiment_group, paste0("analysis_", treat, ".xlsx")),
+      treat,
+      experiment_group
+    )
+  }
+}
 common_cities <- Reduce(intersect, lapply(input_data, function(df) df$City))
 if (length(common_cities) == 0) {
   stop("No overlapping City identifiers across input files. Check City values.")
@@ -143,45 +176,80 @@ data_long <- bind_rows(input_data) %>%
     OD_num = gsub("[^0-9]", "", OD_label),
     OD = as.numeric(OD_num)
   ) %>%
-  select(City, treat, OD, value)
+  select(City, treat, experiment_group, OD, value)
 
 all_cities <- sort(unique(data_long$City))
-all_treats <- names(input_files)
+all_treats <- c("original", modified_treats)
 all_ods <- 1:10
 
-data_long <- expand.grid(
+data_summary <- data_long %>%
+  group_by(City, treat, OD) %>%
+  summarise(
+    n = sum(!is.na(value)),
+    sd = stats::sd(value, na.rm = TRUE),
+    mean_value = mean(value, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    value = ifelse(is.nan(mean_value), NA_real_, mean_value),
+    ci_half_width = ifelse(n > 1, stats::qt(0.975, df = pmax(n - 1, 1)) * sd / sqrt(n), NA_real_),
+    ci_lower = value - ci_half_width,
+    ci_upper = value + ci_half_width
+  ) %>%
+  select(-mean_value)
+
+data_summary <- expand.grid(
   City = all_cities,
   treat = all_treats,
   OD = all_ods,
   KEEP.OUT.ATTRS = FALSE,
   stringsAsFactors = FALSE
 ) %>%
-  left_join(data_long, by = c("City", "treat", "OD")) %>%
+  left_join(data_summary, by = c("City", "treat", "OD")) %>%
   mutate(treat = factor(treat, levels = all_treats)) %>%
   arrange(City, treat, OD)
 
-save(input_data, data_long, input_files, file = rdata_path)
+confidence_interval_path <- file.path(output_dir, "reconstruction_confidence_intervals.csv")
+write.csv(data_summary, confidence_interval_path, row.names = FALSE)
+
 
 # --- 4. 城市级循环与可视化 ---
-unique_cities <- unique(data_long$City)
+unique_cities <- unique(data_summary$City)
 plot_list <- vector("list", length(unique_cities))
 names(plot_list) <- unique_cities
 for (current_city in unique_cities) {
-  city_data <- data_long %>%
+  city_data <- data_summary %>%
     filter(City == current_city)
+  ribbon_data <- city_data %>%
+    filter(treat != "original", !is.na(ci_lower), !is.na(ci_upper))
   city_label <- get_city_label(current_city)
-  city_y_scale <- make_city_y_scale(city_data$value)
+  city_y_scale <- make_city_y_scale(c(city_data$value, ribbon_data$ci_lower, ribbon_data$ci_upper))
 
   p <- ggplot(city_data, aes(x = OD, y = value, color = treat, fill = treat)) +
+    geom_ribbon(
+      data = ribbon_data,
+      aes(ymin = ci_lower, ymax = ci_upper),
+      alpha = 0.18,
+      color = NA
+    ) +
+    geom_errorbar(
+      data = ribbon_data,
+      aes(ymin = ci_lower, ymax = ci_upper),
+      width = 0.10,
+      linewidth = 0.70,
+      alpha = 0.82,
+      show.legend = FALSE
+    ) +
     geom_line(linewidth = 1.92) +
     geom_point(size = 7, pch = 21, color = "black", stroke = 1.1) +
-    scale_color_manual(values = my_colors) +
-    scale_fill_manual(values = my_colors) +
+    scale_color_manual(values = my_colors, labels = legend_labels) +
+    scale_fill_manual(values = my_colors, labels = legend_labels) +
     city_y_scale +
     scale_x_continuous(breaks = seq(1, 10, 1), expand = c(0.05, 0)) +
-    labs(title = city_label, x = "OD Level", y = "Normalized Carbon Emissions", color = NULL, fill = NULL) +
-    theme_classic(base_size = 24) +
+    labs(title = city_label, x = "Intensity", y = "Normalized emissions", color = NULL, fill = NULL) +
+    theme_classic(base_size = 24, base_family = "Arial") +
     theme(
+      text = element_text(family = "Arial"),
       axis.line = element_line(linewidth = 1.8),
       axis.ticks = element_line(linewidth = 1.7, color = "black"),
       axis.text = element_text(color = "black", size = 20.5),
@@ -189,28 +257,46 @@ for (current_city in unique_cities) {
       plot.title = element_text(size = 25, face = "bold", hjust = 0.5),
       legend.position = "inside",
       legend.position.inside = c(0.2, 0.8),
-      legend.background = element_blank(),
+      plot.background = element_rect(fill = "transparent", color = NA),
+      panel.background = element_rect(fill = "transparent", color = NA),
+      legend.background = element_rect(fill = "transparent", color = NA),
+      legend.key = element_rect(fill = "transparent", color = NA),
       legend.text = element_text(size = 19)
     )
 
   file_name_svg <- paste0("reconstruction_City", current_city, ".svg")
   output_path <- file.path(output_dir, file_name_svg)
-  ggsave(output_path, plot = p, device = "svg", width = 10, height = 8)
+  ggsave(output_path, plot = p, device = "svg", width = 10, height = 8, bg = "transparent")
 
   p_combined <- ggplot(city_data, aes(x = OD, y = value, color = treat, fill = treat)) +
+    geom_ribbon(
+      data = ribbon_data,
+      aes(ymin = ci_lower, ymax = ci_upper),
+      alpha = 0.18,
+      color = NA
+    ) +
+    geom_errorbar(
+      data = ribbon_data,
+      aes(ymin = ci_lower, ymax = ci_upper),
+      width = 0.08,
+      linewidth = 0.34,
+      alpha = 0.78,
+      show.legend = FALSE
+    ) +
     geom_line(linewidth = 0.75) +
     geom_point(size = 2.35, pch = 21, color = "black", stroke = 0.45) +
-    scale_color_manual(values = my_colors) +
-    scale_fill_manual(values = my_colors) +
+    scale_color_manual(values = my_colors, labels = legend_labels) +
+    scale_fill_manual(values = my_colors, labels = legend_labels) +
     city_y_scale +
     scale_x_continuous(breaks = seq(1, 10, 1), expand = c(0.05, 0)) +
-    labs(title = city_label, x = "OD Level", y = "Normalized Carbon Emissions", color = NULL, fill = NULL) +
+    labs(title = city_label, x = "Intensity", y = "Normalized emissions", color = NULL, fill = NULL) +
     guides(
       color = guide_legend(nrow = 1, byrow = TRUE, override.aes = list(linewidth = 1.6, size = 5.2)),
       fill = guide_legend(nrow = 1, byrow = TRUE)
     ) +
-    theme_classic(base_size = 14.4) +
+    theme_classic(base_size = 14.4, base_family = "Arial") +
     theme(
+      text = element_text(family = "Arial"),
       axis.line = element_line(linewidth = 0.75),
       axis.ticks = element_line(linewidth = 0.6, color = "black"),
       axis.text = element_text(color = "black", size = 12),
@@ -220,7 +306,10 @@ for (current_city in unique_cities) {
       legend.title = element_text(size = 24),
       legend.position = "top",
       legend.direction = "horizontal",
-      legend.background = element_blank(),
+      plot.background = element_rect(fill = "transparent", color = NA),
+      panel.background = element_rect(fill = "transparent", color = NA),
+      legend.background = element_rect(fill = "transparent", color = NA),
+      legend.key = element_rect(fill = "transparent", color = NA),
       legend.box.margin = margin(0, 0, 0, 0),
       legend.margin = margin(0, 0, 0, 0),
       plot.margin = margin(5, 8, 5, 8)
@@ -247,7 +336,7 @@ if (length(plot_list) > 0) {
     page_plots <- lapply(page_plots, function(plot) plot + theme(legend.position = "none"))
     plot_grid <- do.call(gridExtra::arrangeGrob, c(page_plots, ncol = n_cols))
 
-    svglite::svglite(combined_path, width = 3.75 * n_cols, height = 3.05 * n_rows + 1.05)
+    svglite::svglite(combined_path, width = 3.75 * n_cols, height = 3.05 * n_rows + 1.05, bg = "transparent")
     if (is.null(shared_legend)) {
       grid::grid.draw(plot_grid)
     } else {

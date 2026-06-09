@@ -2,7 +2,8 @@ param(
     [ValidateSet("network", "revised", "both")]
     [string]$Mode = "both",
     [string]$CityFilter = "",
-    [int]$MaxWorkers = 0
+    [int]$MaxWorkers = 0,
+    [string[]]$ExperimentGroups = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,7 +13,7 @@ $networkDir = Join-Path $repoRoot "network"
 $revisedDir = Join-Path $repoRoot "revised_network"
 $logDir = Join-Path $scriptDir "logs\assignment"
 $buildStamp = Join-Path $logDir ".optimized-build.stamp"
-$buildSignature = "g++ -std=c++14 -O2 -DNDEBUG -fopenmp v3-offset-groups"
+$buildSignature = "g++ -std=c++14 -O2 -DNDEBUG -fopenmp v4-neighbor-seed-groups"
 
 if ($MaxWorkers -le 0) {
     $MaxWorkers = [Math]::Min([Environment]::ProcessorCount, 8)
@@ -149,7 +150,15 @@ if ($Mode -in @("network", "both")) {
     $tasks += @(Get-NetworkTasks $networkDir)
 }
 if ($Mode -in @("revised", "both")) {
-    $variantDirs = @(Get-ChildItem -Path $revisedDir -Directory -Filter "offset_*pct" | Sort-Object Name)
+    $variantDirs = @(Get-ChildItem -Path $revisedDir -Directory -Filter "neighbor_seed_*" | Sort-Object Name)
+    if ($ExperimentGroups.Count -gt 0) {
+        $allowed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($g in $ExperimentGroups) { [void]$allowed.Add($g) }
+        $variantDirs = @($variantDirs | Where-Object { $allowed.Contains($_.Name) })
+        if ($variantDirs.Count -eq 0) {
+            Write-Warning "No matching experiment groups: $($ExperimentGroups -join ', ')"
+        }
+    }
     if ($variantDirs.Count -gt 0) {
         foreach ($variantDir in $variantDirs) {
             $tasks += @(Get-NetworkTasks $variantDir.FullName $variantDir.Name)

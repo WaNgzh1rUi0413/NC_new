@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import re
 from pathlib import Path
 
 import matplotlib
@@ -29,7 +31,7 @@ NETWORK_DIR = ROOT_DIR / "network"
 REVISED_DIR = ROOT_DIR / "auto_revise" / "output"
 EMISSION_OUTPUT_DIR = ROOT_DIR / "carbon_emission_cal" / "output"
 OUTPUT_DIR = ROOT_DIR / "figures" / "reconstruction_comparison"
-OFFSET_GROUP = "offset_05_00pct"
+OUTPUT_GROUP = "neighbor_seed_summary"
 
 OD_LEVELS = [1, 5, 10]
 SCENARIOS = [
@@ -59,47 +61,109 @@ def fs(size: float) -> float:
     return size * FONT_SCALE
 
 
-def node_path(city_id: int, scenario: str) -> tuple[Path, bool]:
+def discover_experiment_groups(output_dir: Path) -> list[str]:
+    groups = [
+        path.name
+        for path in sorted(output_dir.glob("neighbor_seed_*"))
+        if path.is_dir() and re.match(r"^neighbor_seed_\d+$", path.name)
+    ]
+    if not groups:
+        raise FileNotFoundError(f"No neighbor_seed_* directories found in: {output_dir}")
+    return groups
+
+
+def parse_experiment_groups(value: str | None) -> list[str]:
+    if not value:
+        value = os.getenv("RECONSTRUCTION_EXPERIMENT_GROUPS", "").strip()
+    if not value:
+        value = os.getenv("RECONSTRUCTION_EXPERIMENT_GROUP", "").strip()
+    if not value:
+        return discover_experiment_groups(EMISSION_OUTPUT_DIR)
+    groups = [item.strip() for item in value.split(",") if item.strip()]
+    return groups or discover_experiment_groups(EMISSION_OUTPUT_DIR)
+
+
+def experiment_label(groups: list[str]) -> str:
+    return groups[0] if len(groups) == 1 else "neighbor_seed_summary"
+
+
+def revised_root(display_group: str | None) -> Path:
+    if display_group:
+        return REVISED_DIR / display_group
+    return REVISED_DIR
+
+
+def node_path(city_id: int, scenario: str, display_group: str | None = None) -> tuple[Path, bool]:
     if scenario == "original":
-        return NETWORK_DIR / "traffic_assignment_input" / f"{city_id}-originalnew_node.csv", False
-    return REVISED_DIR / OFFSET_GROUP / scenario / f"{city_id}-{scenario}_node.csv", True
+        traffic_assignment_node = NETWORK_DIR / "traffic_assignment_input" / f"{city_id}-originalnew_node.csv"
+        if traffic_assignment_node.exists():
+            return traffic_assignment_node, False
+        return NETWORK_DIR / f"{city_id}-original_node.csv", False
+    return revised_root(display_group) / scenario / f"{city_id}-{scenario}_node.csv", True
 
 
-def link_path(city_id: int, scenario: str) -> tuple[Path, bool]:
+def link_path(city_id: int, scenario: str, display_group: str | None = None) -> tuple[Path, bool]:
     if scenario == "original":
-        return NETWORK_DIR / "traffic_assignment_input" / f"{city_id}-originalnew_link.csv", False
-    return REVISED_DIR / OFFSET_GROUP / scenario / f"{city_id}-{scenario}_link.csv", True
+        traffic_assignment_link = NETWORK_DIR / "traffic_assignment_input" / f"{city_id}-originalnew_link.csv"
+        if traffic_assignment_link.exists():
+            return traffic_assignment_link, False
+        return NETWORK_DIR / f"{city_id}-original_link.csv", False
+    return revised_root(display_group) / scenario / f"{city_id}-{scenario}_link.csv", True
 
 
-def emission_path(city_id: int, scenario: str, od: int) -> Path:
+def emission_path(city_id: int, scenario: str, od: int, experiment_group: str | None = None) -> Path:
     if scenario == "original":
         return EMISSION_OUTPUT_DIR / f"flow{od}" / "updated" / f"updated_{city_id}-original_flow.csv"
+    if experiment_group:
+        return (
+            EMISSION_OUTPUT_DIR
+            / experiment_group
+            / f"flow{od}_{scenario}"
+            / "updated"
+            / f"updated_{city_id}-{scenario}_flow.csv"
+        )
     return (
         EMISSION_OUTPUT_DIR
-        / OFFSET_GROUP
         / f"flow{od}_{scenario}"
         / "updated"
         / f"updated_{city_id}-{scenario}_flow.csv"
     )
 
 
-def analysis_path(scenario: str) -> Path:
+def analysis_path(scenario: str, experiment_group: str | None = None) -> Path:
     if scenario == "original":
         return EMISSION_OUTPUT_DIR / "analysis_original.xlsx"
-    return EMISSION_OUTPUT_DIR / OFFSET_GROUP / f"analysis_{scenario}.xlsx"
+    if experiment_group:
+        return EMISSION_OUTPUT_DIR / experiment_group / f"analysis_{scenario}.xlsx"
+    return EMISSION_OUTPUT_DIR / f"analysis_{scenario}.xlsx"
 
 
-def load_city_normalized_emissions(city_id: int) -> dict[tuple[str, int], float]:
+def select_city_row(df: pd.DataFrame, city_id: int, source: Path) -> pd.Series:
+    city = df["City"].astype(str)
+    selected = df[city.str.startswith(f"{city_id}-") | city.eq(str(city_id))]
+    if selected.empty:
+        raise ValueError(f"City {city_id} not found in {source}")
+    return selected.iloc[0]
+
+
+def load_city_normalized_emissions(city_id: int, experiment_groups: list[str]) -> dict[tuple[str, int], float]:
     lookup = {}
     for scenario, _ in SCENARIOS:
-        df = pd.read_excel(analysis_path(scenario))
-        city = df["City"].astype(str)
-        selected = df[city.str.startswith(f"{city_id}-") | city.eq(str(city_id))]
-        if selected.empty:
-            raise ValueError(f"City {city_id} not found in {analysis_path(scenario)}")
-        row = selected.iloc[0]
-        for od in OD_LEVELS:
-            lookup[(scenario, od)] = float(row[f"Normalized_{od}OD"])
+        if scenario == "original":
+            path = analysis_path(scenario)
+            row = select_city_row(pd.read_excel(path), city_id, path)
+            for od in OD_LEVELS:
+                lookup[(scenario, od)] = float(row[f"Normalized_{od}OD"])
+            continue
+
+        values_by_od = {od: [] for od in OD_LEVELS}
+        for group in experiment_groups:
+            path = analysis_path(scenario, group)
+            row = select_city_row(pd.read_excel(path), city_id, path)
+            for od in OD_LEVELS:
+                values_by_od[od].append(float(row[f"Normalized_{od}OD"]))
+        for od, values in values_by_od.items():
+            lookup[(scenario, od)] = float(np.nanmean(values))
     return lookup
 
 
@@ -159,6 +223,30 @@ def read_flow_emissions(path: Path) -> pd.DataFrame:
     out["tail"] = out["tail"].astype(int)
     out["head"] = out["head"].astype(int)
     return out.groupby(["tail", "head"], as_index=False)["emission"].mean()
+
+
+def read_mean_flow_emissions(
+    city_id: int,
+    scenario: str,
+    od: int,
+    experiment_groups: list[str],
+) -> pd.DataFrame:
+    if scenario == "original":
+        return read_flow_emissions(emission_path(city_id, scenario, od))
+
+    frames = []
+    missing = []
+    for group in experiment_groups:
+        path = emission_path(city_id, scenario, od, group)
+        if path.exists():
+            frames.append(read_flow_emissions(path))
+        else:
+            missing.append(path)
+    if not frames:
+        raise FileNotFoundError("Missing all grouped emission files:\n" + "\n".join(str(path) for path in missing))
+
+    combined = pd.concat(frames, ignore_index=True)
+    return combined.groupby(["tail", "head"], as_index=False)["emission"].mean()
 
 
 def attach_emissions(network_links: pd.DataFrame, flow_emissions: pd.DataFrame) -> pd.DataFrame:
@@ -245,12 +333,14 @@ def load_panel(
     od: int,
     normalized_emission: float,
     coordinate_origin: tuple[float, float],
+    experiment_groups: list[str],
+    display_group: str | None,
 ) -> dict[str, object]:
-    nodes_file, nodes_add_one = node_path(city_id, scenario)
-    links_file, links_add_one = link_path(city_id, scenario)
+    nodes_file, nodes_add_one = node_path(city_id, scenario, display_group)
+    links_file, links_add_one = link_path(city_id, scenario, display_group)
     nodes = read_nodes(nodes_file, nodes_add_one)
     network_links = read_network_links(links_file, links_add_one)
-    flow_emissions = read_flow_emissions(emission_path(city_id, scenario, od))
+    flow_emissions = read_mean_flow_emissions(city_id, scenario, od, experiment_groups)
     links = attach_emissions(network_links, flow_emissions)
     graph = create_network(nodes, links)
     x_mesh, y_mesh, intensity, plot_nodes, xy_span = build_surface_data(graph, nodes, coordinate_origin)
@@ -268,11 +358,17 @@ def load_panel(
     }
 
 
-def style_3d_axes(ax, x_mesh: np.ndarray, y_mesh: np.ndarray, z_mesh: np.ndarray, xy_span: float) -> None:
+def style_3d_axes(
+    ax,
+    x_mesh: np.ndarray,
+    y_mesh: np.ndarray,
+    xy_span: float,
+    z_limit: float,
+) -> None:
     ax.view_init(elev=VIEW_ELEV, azim=VIEW_AZIM)
     ax.set_xlim3d(x_mesh.min(), x_mesh.max())
     ax.set_ylim3d(y_mesh.min(), y_mesh.max())
-    ax.set_zlim3d(0, max(float(z_mesh.max()) * 1.05, 1e-6))
+    ax.set_zlim3d(0, z_limit)
     try:
         ax.set_box_aspect((x_mesh.max() - x_mesh.min(), y_mesh.max() - y_mesh.min(), xy_span * 0.42))
     except AttributeError:
@@ -284,33 +380,53 @@ def style_3d_axes(ax, x_mesh: np.ndarray, y_mesh: np.ndarray, z_mesh: np.ndarray
         axis.pane.set_edgecolor((1, 1, 1, 0))
 
 
-def validate_city(city_id: int) -> None:
+def validate_city(city_id: int, experiment_groups: list[str], display_group: str | None) -> None:
     required = []
     for od in OD_LEVELS:
         for scenario, _ in SCENARIOS:
-            nodes_file, _ = node_path(city_id, scenario)
-            links_file, _ = link_path(city_id, scenario)
-            required.extend([nodes_file, links_file, emission_path(city_id, scenario, od)])
+            nodes_file, _ = node_path(city_id, scenario, display_group)
+            links_file, _ = link_path(city_id, scenario, display_group)
+            required.extend([nodes_file, links_file])
+            if scenario == "original":
+                required.append(emission_path(city_id, scenario, od))
+            else:
+                required.extend(emission_path(city_id, scenario, od, group) for group in experiment_groups)
     missing = sorted({path for path in required if not path.exists()})
     if missing:
         raise FileNotFoundError("Missing required files:\n" + "\n".join(str(path) for path in missing))
 
 
 def main() -> None:
-    global OFFSET_GROUP
+    global OUTPUT_GROUP
     parser = argparse.ArgumentParser(
         description="Plot 3x5 original and reconstructed carbon-emission intensity surfaces."
     )
     parser.add_argument("--city-id", type=int, default=1, help="City number, default: 1")
-    parser.add_argument("--offset-group", default=OFFSET_GROUP, help="Offset experiment group")
+    parser.add_argument(
+        "--output-group",
+        default=None,
+        help="Output subdirectory label. Defaults to neighbor_seed_summary for multiple groups.",
+    )
+    parser.add_argument(
+        "--experiment-groups",
+        default=None,
+        help="Comma-separated neighbor_seed groups. Defaults to all neighbor_seed_* groups.",
+    )
+    parser.add_argument(
+        "--display-group",
+        default=None,
+        help="Network geometry group for modified scenarios. Defaults to the first experiment group.",
+    )
     args = parser.parse_args()
-    OFFSET_GROUP = args.offset_group
 
     city_id = args.city_id
-    validate_city(city_id)
+    experiment_groups = parse_experiment_groups(args.experiment_groups)
+    display_group = args.display_group or experiment_groups[0]
+    OUTPUT_GROUP = args.output_group or experiment_label(experiment_groups)
+    validate_city(city_id, experiment_groups, display_group)
 
-    normalized_lookup = load_city_normalized_emissions(city_id)
-    original_nodes_file, original_add_one = node_path(city_id, "original")
+    normalized_lookup = load_city_normalized_emissions(city_id, experiment_groups)
+    original_nodes_file, original_add_one = node_path(city_id, "original", display_group)
     original_nodes = read_nodes(original_nodes_file, original_add_one)
     coordinate_origin = (
         min(x for x, _ in original_nodes.values()),
@@ -326,6 +442,8 @@ def main() -> None:
                 od,
                 normalized_lookup[(scenario, od)],
                 coordinate_origin,
+                experiment_groups,
+                display_group,
             )
             panel_data[(od, scenario)] = data
             positive = data["intensity"][data["intensity"] > 0]
@@ -335,7 +453,16 @@ def main() -> None:
     all_positive = np.concatenate(intensity_samples) if intensity_samples else np.array([0.0])
     vmax = max(float(np.quantile(all_positive, COLOR_CLIP_QUANTILE)), 1e-12)
     color_norm = Normalize(vmin=0, vmax=vmax)
-    fig = plt.figure(figsize=(3.0 * len(SCENARIOS), 2.0 * len(OD_LEVELS)), dpi=180)
+    height_maxima = []
+    for data in panel_data.values():
+        intensity = np.clip(data["intensity"], 0, vmax)
+        height = np.power(intensity / vmax, 0.72) * data["xy_span"] * Z_EXAGGERATION_RATIO
+        data["intensity_clipped"] = intensity
+        data["height"] = height
+        height_maxima.append(float(np.nanmax(height)))
+    shared_z_limit = max(max(height_maxima) * 1.05, 1e-6)
+
+    fig = plt.figure(figsize=(3.0 * len(SCENARIOS), 2.25 * len(OD_LEVELS)), dpi=180)
     fig.patch.set_alpha(0)
     axes = []
     for row_idx, od in enumerate(OD_LEVELS):
@@ -350,9 +477,9 @@ def main() -> None:
             data = panel_data[(od, scenario)]
             x_mesh = data["x_mesh"]
             y_mesh = data["y_mesh"]
-            intensity = np.clip(data["intensity"], 0, vmax)
+            intensity = data["intensity_clipped"]
             xy_span = data["xy_span"]
-            height = np.power(intensity / vmax, 0.72) * xy_span * Z_EXAGGERATION_RATIO
+            height = data["height"]
             ax.plot_surface(
                 x_mesh,
                 y_mesh,
@@ -365,15 +492,15 @@ def main() -> None:
                 shade=False,
             )
             plot_road_network_3d(ax, data["graph"], data["plot_nodes"], z_base=xy_span * 0.012)
-            style_3d_axes(ax, x_mesh, y_mesh, height, xy_span)
+            style_3d_axes(ax, x_mesh, y_mesh, xy_span, shared_z_limit)
 
             normalized_emission = float(data["normalized_emission"])
             original_emission = normalized_lookup[("original", od)]
             if scenario == "original":
-                annotation = f"Normalized: {normalized_emission:.3f}"
+                annotation = f"Emissions: {normalized_emission:.3f}"
             else:
                 relative_change = (normalized_emission / original_emission - 1.0) * 100.0
-                annotation = f"Normalized: {normalized_emission:.3f}\nChange: {relative_change:+.1f}%"
+                annotation = f"Emissions: {normalized_emission:.3f}\nChange: {relative_change:+.1f}%"
             ax.text2D(
                 0.02,
                 0.02,
@@ -383,7 +510,7 @@ def main() -> None:
                 va="bottom",
                 fontsize=fs(7.5),
                 color="#000000",
-                bbox={"facecolor": "#FFFFFF", "edgecolor": "none", "alpha": 0.76, "pad": 1.6},
+                bbox={"facecolor": "none", "edgecolor": "none", "alpha": 0.0, "pad": 0.0},
             )
             if row_idx == 0:
                 ax.set_title(label, fontsize=fs(12), weight="bold", pad=5)
@@ -406,18 +533,73 @@ def main() -> None:
         mappable,
         cax=cax,
     )
-    cbar.set_label("Normalized emissions", fontsize=fs(10))
+    cbar.set_label("Emissions", fontsize=fs(10))
     cbar.ax.tick_params(labelsize=fs(8))
 
-    fig.subplots_adjust(left=0.052, right=0.89, bottom=0.02, top=0.95, wspace=0.01, hspace=-0.28)
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    output_png = OUTPUT_DIR / OFFSET_GROUP / f"reconstruction_emissions_montage_city{city_id}.png"
-    output_svg = OUTPUT_DIR / OFFSET_GROUP / f"reconstruction_emissions_montage_city{city_id}.svg"
+    fig.subplots_adjust(left=0.052, right=0.89, bottom=0.03, top=0.95, wspace=0.01, hspace=-0.05)
+    output_png = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_montage_city{city_id}.png"
+    output_svg = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_montage_city{city_id}.svg"
+    output_png.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_png, bbox_inches="tight", transparent=True)
     fig.savefig(output_svg, bbox_inches="tight", transparent=True)
     plt.close(fig)
     print(f"Saved: {output_png}")
     print(f"Saved: {output_svg}")
+
+    # --- additional 1xN figure: 10OD only ---
+    od_only = 10
+    fig2 = plt.figure(figsize=(3.0 * len(SCENARIOS), 2.6), dpi=180)
+    fig2.patch.set_alpha(0)
+    for col_idx, (scenario, label) in enumerate(SCENARIOS):
+        ax = fig2.add_subplot(1, len(SCENARIOS), col_idx + 1, projection="3d")
+        data = panel_data[(od_only, scenario)]
+        x_mesh = data["x_mesh"]
+        y_mesh = data["y_mesh"]
+        intensity = data["intensity_clipped"]
+        xy_span = data["xy_span"]
+        height = data["height"]
+        ax.plot_surface(
+            x_mesh, y_mesh, height,
+            facecolors=cm.Reds(color_norm(intensity)),
+            alpha=ALPHA_SURFACE, edgecolor="none", linewidth=0,
+            antialiased=True, shade=False,
+        )
+        plot_road_network_3d(ax, data["graph"], data["plot_nodes"], z_base=xy_span * 0.012)
+        style_3d_axes(ax, x_mesh, y_mesh, xy_span, shared_z_limit)
+        normalized_emission = float(data["normalized_emission"])
+        original_emission = normalized_lookup[("original", od_only)]
+        if scenario == "original":
+            annotation = f"Emissions: {normalized_emission:.3f}"
+        else:
+            relative_change = (normalized_emission / original_emission - 1.0) * 100.0
+            annotation = f"Emissions: {normalized_emission:.3f}\nChange: {relative_change:+.1f}%"
+        ax.text2D(
+            0.02, 0.02, annotation, transform=ax.transAxes,
+            ha="left", va="bottom", fontsize=fs(7.5), color="#000000",
+            bbox={"facecolor": "none", "edgecolor": "none", "alpha": 0.0, "pad": 0.0},
+        )
+        ax.set_title(label, fontsize=fs(12), weight="bold", pad=5)
+        if col_idx == 0:
+            ax.text2D(
+                -0.06, 0.5, f"{od_only}OD", transform=ax.transAxes,
+                ha="right", va="center", fontsize=fs(11), weight="bold",
+            )
+
+    mappable2 = cm.ScalarMappable(norm=color_norm, cmap=cm.Reds)
+    mappable2.set_array([])
+    cax2 = fig2.add_axes([0.935, 0.18, 0.012, 0.64])
+    cbar2 = fig2.colorbar(mappable2, cax=cax2)
+    cbar2.set_label("Emissions", fontsize=fs(10))
+    cbar2.ax.tick_params(labelsize=fs(8))
+
+    fig2.subplots_adjust(left=0.052, right=0.89, bottom=0.03, top=0.92, wspace=0.01)
+    output_png_10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_montage_city{city_id}_10OD.png"
+    output_svg_10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_montage_city{city_id}_10OD.svg"
+    fig2.savefig(output_png_10, bbox_inches="tight", transparent=True)
+    fig2.savefig(output_svg_10, bbox_inches="tight", transparent=True)
+    plt.close(fig2)
+    print(f"Saved: {output_png_10}")
+    print(f"Saved: {output_svg_10}")
 
 
 if __name__ == "__main__":

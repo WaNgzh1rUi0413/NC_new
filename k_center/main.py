@@ -2,9 +2,10 @@
 K-center问题主程序。
 批量处理网络文件，求解K-center，输出结果与可视化。
 """
-
+# python k_center/main.py --mode revised --all-cities --skip-existing
 from __future__ import annotations
 
+import argparse
 import logging
 import time
 from pathlib import Path
@@ -128,31 +129,35 @@ def visualize_solution(
     plt.close()
 
 
-def process_network_file(
-    node_file_path: Path,
-    name_suffix: str = "",
-    include_variant: bool = False,
-    output_dir: Path = OUTPUT_DIR,
-    figures_dir: Path = FIGURES_DIR,
-) -> None:
-    """处理单个网络文件。"""
-    network_start_time = time.time()
-    logger.info(f"开始处理网络文件: {node_file_path.name}")
-    print(f"\n处理文件: {node_file_path}")
-
+def get_network_name(node_file_path: Path, include_variant: bool) -> str:
     stem = node_file_path.stem
     if stem.endswith("_node"):
         stem = stem[:-5]
     if stem.endswith("-node"):
         stem = stem[:-5]
 
-    if include_variant:
-        network_name = stem
-    else:
-        for s in ["-original", "_original"]:
-            if s in stem:
-                stem = stem.replace(s, "")
-        network_name = stem
+    if not include_variant:
+        for suffix in ["-original", "_original"]:
+            if suffix in stem:
+                stem = stem.replace(suffix, "")
+    return stem
+
+
+def process_network_file(
+    node_file_path: Path,
+    name_suffix: str = "",
+    include_variant: bool = False,
+    output_dir: Path = OUTPUT_DIR,
+    figures_dir: Path = FIGURES_DIR,
+    generate_figures: bool = True,
+    generate_evaluation: bool = True,
+) -> None:
+    """处理单个网络文件。"""
+    network_start_time = time.time()
+    logger.info(f"开始处理网络文件: {node_file_path.name}")
+    print(f"\n处理文件: {node_file_path}")
+
+    network_name = get_network_name(node_file_path, include_variant)
 
     load_start_time = time.time()
     try:
@@ -218,31 +223,35 @@ def process_network_file(
     save_time = time.time() - save_start_time
     logger.info(f"  [{network_name}] 保存结果完成, 耗时 {save_time:.2f}s")
 
-    viz_start_time = time.time()
-    if len(optimal_solutions) == 1:
-        output_fig = figures_dir / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}{suffix}.png"
-    else:
-        output_fig = figures_dir / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}_all_solutions{suffix}.png"
-    visualize_solution(points, optimal_solutions, node_ids, network_name, str(output_fig))
-    viz_time = time.time() - viz_start_time
-    logger.info(f"  [{network_name}] 可视化完成, 耗时 {viz_time:.2f}s")
+    viz_time = 0.0
+    if generate_figures:
+        viz_start_time = time.time()
+        if len(optimal_solutions) == 1:
+            output_fig = figures_dir / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}{suffix}.png"
+        else:
+            output_fig = figures_dir / f"{network_name}_kcenter_k{K}_{SOLUTION_METHOD}_all_solutions{suffix}.png"
+        visualize_solution(points, optimal_solutions, node_ids, network_name, str(output_fig))
+        viz_time = time.time() - viz_start_time
+        logger.info(f"  [{network_name}] 可视化完成, 耗时 {viz_time:.2f}s")
 
-    eval_start_time = time.time()
-    best_centers, _, best_center_indices = best_solution
-    evaluate_and_report(
-        points,
-        best_centers,
-        best_center_indices,
-        node_ids,
-        network_name,
-        K,
-        SOLUTION_METHOD,
-        output_dir,
-        figures_dir,
-        name_suffix=suffix,
-    )
-    eval_time = time.time() - eval_start_time
-    logger.info(f"  [{network_name}] 评估完成, 耗时 {eval_time:.2f}s")
+    eval_time = 0.0
+    if generate_evaluation:
+        eval_start_time = time.time()
+        best_centers, _, best_center_indices = best_solution
+        evaluate_and_report(
+            points,
+            best_centers,
+            best_center_indices,
+            node_ids,
+            network_name,
+            K,
+            SOLUTION_METHOD,
+            output_dir,
+            figures_dir,
+            name_suffix=suffix,
+        )
+        eval_time = time.time() - eval_start_time
+        logger.info(f"  [{network_name}] 评估完成, 耗时 {eval_time:.2f}s")
 
     total_time = time.time() - network_start_time
     logger.info(
@@ -254,6 +263,23 @@ def process_network_file(
 
 def main() -> None:
     """主函数。"""
+    parser = argparse.ArgumentParser(description="Batch solve K-center networks.")
+    parser.add_argument("--mode", choices=["original", "revised"], help="Network source. If omitted, prompt interactively.")
+    parser.add_argument("--city-ids", help="Comma-separated city IDs and ranges, for example: 1,3,5-10.")
+    parser.add_argument("--all-cities", action="store_true", help="Process every available network without prompting.")
+    parser.add_argument(
+        "--scenario",
+        choices=["modified_density", "modified_degree", "modified_capacity", "modified_speed_limit"],
+        help="Restrict revised networks to one scenario.",
+    )
+    parser.add_argument("--experiment-group", help="Restrict revised networks to one neighbor-seed experiment group.")
+    parser.add_argument("--skip-figures", action="store_true", help="Skip K-center solution figures.")
+    parser.add_argument("--skip-evaluation", action="store_true", help="Skip evaluation reports and figures.")
+    parser.add_argument("--skip-existing", action="store_true", help="Skip networks with an existing primary result CSV.")
+    args = parser.parse_args()
+    if args.city_ids and args.all_cities:
+        parser.error("--city-ids and --all-cities cannot be used together")
+
     main_start_time = time.time()
     logger.info("=" * 60)
     logger.info("K-center问题求解器启动")
@@ -271,10 +297,15 @@ def main() -> None:
         print(f"运行次数 = {N_RUNS}")
     print("=" * 60)
 
-    print("请选择要处理的网络文件夹：")
-    print("  1) 原始网络: network")
-    print("  2) 修正后网络: revised_network")
-    choice = input("请输入选项编号 [1/2]（默认1）: ").strip()
+    if args.mode == "original":
+        choice = "1"
+    elif args.mode == "revised":
+        choice = "2"
+    else:
+        print("请选择要处理的网络文件夹：")
+        print("  1) 原始网络: network")
+        print("  2) 修正后网络: revised_network")
+        choice = input("请输入选项编号 [1/2]（默认1）: ").strip()
     if choice in ("", "1"):
         target_dir = NETWORK_DIR
         target_dir_name = "network"
@@ -292,11 +323,15 @@ def main() -> None:
     if target_dir_name == "revised_network":
         node_files = [
             path
-            for path in target_dir.glob("offset_*pct/*_node.csv")
+            for path in target_dir.glob("neighbor_seed_*/*_node.csv")
             if "traffic_assignment_input" not in path.parts
         ]
     else:
         node_files = list(target_dir.glob("*node.csv")) if target_dir.exists() else []
+    if args.scenario:
+        node_files = [path for path in node_files if path.stem.endswith(f"-{args.scenario}_node")]
+    if args.experiment_group:
+        node_files = [path for path in node_files if path.parent.name == args.experiment_group]
     if not node_files:
         logger.error(f"在 {target_dir} 中未找到节点文件 *node.csv")
         print(f"错误：在 {target_dir} 中未找到节点文件 *node.csv")
@@ -326,7 +361,9 @@ def main() -> None:
                     continue
         return sorted(set(ids))
 
-    city_input = input("请输入要处理的城市ID（如 1,3,5-10，留空表示全部）: ").strip()
+    city_input = "" if args.all_cities else args.city_ids
+    if city_input is None:
+        city_input = input("请输入要处理的城市ID（如 1,3,5-10，留空表示全部）: ").strip()
     if city_input:
         selected_ids = parse_city_ids(city_input)
         if not selected_ids:
@@ -345,6 +382,17 @@ def main() -> None:
 
             selected_set = set(selected_ids)
             node_files = [f for f in node_files if (extract_city_id(f) in selected_set)]
+
+    if args.skip_existing:
+        node_files = [
+            node_file
+            for node_file in node_files
+            if not (
+                OUTPUT_DIR
+                / node_file.parent.relative_to(target_dir)
+                / f"{get_network_name(node_file, include_variant)}_kcenter_k{K}_{SOLUTION_METHOD}{name_suffix}.csv"
+            ).exists()
+        ]
 
     logger.info(f"将在目录 {target_dir_name} 中处理 {len(node_files)} 个网络文件")
     print(f"\n选择的目录：{target_dir_name} ({target_dir})")
@@ -365,6 +413,8 @@ def main() -> None:
             include_variant=include_variant,
             output_dir=output_dir,
             figures_dir=figures_dir,
+            generate_figures=not args.skip_figures,
+            generate_evaluation=not args.skip_evaluation,
         )
 
     total_time = time.time() - main_start_time

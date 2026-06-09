@@ -18,7 +18,7 @@ METRIC_TOL = 1e-3
 class ValidationResult:
     city_id: int
     scenario: str
-    offset_group: str
+    experiment_group: str
     density_old: float
     density_new: float
     avg_degree_old: float
@@ -68,9 +68,9 @@ def _avg_degree(n: int, e: int) -> float:
 
 def _iter_outputs() -> List[Tuple[int, str, str, str, str]]:
     entries = []
-    for offset_group in os.listdir(OUTPUT_DIR):
-        offset_base = os.path.join(OUTPUT_DIR, offset_group)
-        if not offset_group.startswith("offset_") or not os.path.isdir(offset_base):
+    for experiment_group in os.listdir(OUTPUT_DIR):
+        experiment_base = os.path.join(OUTPUT_DIR, experiment_group)
+        if not experiment_group.startswith("neighbor_seed_") or not os.path.isdir(experiment_base):
             continue
         for scenario_dir in [
             "modified_density",
@@ -78,7 +78,7 @@ def _iter_outputs() -> List[Tuple[int, str, str, str, str]]:
             "modified_capacity",
             "modified_speed_limit",
         ]:
-            base = os.path.join(offset_base, scenario_dir)
+            base = os.path.join(experiment_base, scenario_dir)
             if not os.path.isdir(base):
                 continue
             for fname in os.listdir(base):
@@ -95,7 +95,7 @@ def _iter_outputs() -> List[Tuple[int, str, str, str, str]]:
                 node_path = link_path.replace("_link.csv", "_node.csv")
                 if not os.path.exists(node_path):
                     continue
-                entries.append((city_id, scenario_dir, offset_group, node_path, link_path))
+                entries.append((city_id, scenario_dir, experiment_group, node_path, link_path))
     return entries
 
 
@@ -166,7 +166,7 @@ def _compare_value_multiset(
 
 def main() -> None:
     results: List[ValidationResult] = []
-    for city_id, scenario_dir, offset_group, node_path, link_path in _iter_outputs():
+    for city_id, scenario_dir, experiment_group, node_path, link_path in _iter_outputs():
         orig_node = os.path.join(NETWORK_DIR, f"{city_id}-original_node.csv")
         orig_link = os.path.join(NETWORK_DIR, f"{city_id}-original_link.csv")
         if not os.path.exists(orig_node) or not os.path.exists(orig_link):
@@ -259,7 +259,7 @@ def main() -> None:
             ValidationResult(
                 city_id=city_id,
                 scenario=scenario_dir,
-                offset_group=offset_group,
+                experiment_group=experiment_group,
                 density_old=density_old,
                 density_new=density_new,
                 avg_degree_old=avg_degree_old,
@@ -293,7 +293,7 @@ def main() -> None:
         print(f"City {city_id}:")
         for _, row in group.iterrows():
             scenario = row["scenario"]
-            offset_group = row["offset_group"]
+            experiment_group = row["experiment_group"]
             if scenario == "modified_density":
                 ok = (
                     row["avg_degree_unchanged"]
@@ -301,7 +301,7 @@ def main() -> None:
                     and row["speed_unchanged_on_orig"]
                 )
                 msg = (
-                    f"  {offset_group}/{scenario}: avg_degree={row['avg_degree_unchanged']}, "
+                    f"  {experiment_group}/{scenario}: avg_degree={row['avg_degree_unchanged']}, "
                     f"capacity={row['capacity_unchanged_on_orig']}, "
                     f"speed={row['speed_unchanged_on_orig']}, "
                     f"edge_round={row['expected_edge_count_match']}, "
@@ -315,7 +315,7 @@ def main() -> None:
                     and row["speed_unchanged_on_orig"]
                 )
                 msg = (
-                    f"  {offset_group}/{scenario}: density={row['density_unchanged']}, "
+                    f"  {experiment_group}/{scenario}: density={row['density_unchanged']}, "
                     f"capacity={row['capacity_unchanged_on_orig']}, "
                     f"speed={row['speed_unchanged_on_orig']}, "
                     f"edge_round={row['expected_edge_count_match']}, "
@@ -329,7 +329,7 @@ def main() -> None:
                     and row["speed_unchanged_on_orig"]
                 )
                 msg = (
-                    f"  {offset_group}/{scenario}: density={row['density_unchanged']}, "
+                    f"  {experiment_group}/{scenario}: density={row['density_unchanged']}, "
                     f"avg_degree={row['avg_degree_unchanged']}, "
                     f"speed={row['speed_unchanged_on_orig']} -> {ok}"
                 )
@@ -340,7 +340,7 @@ def main() -> None:
                     and row["capacity_unchanged_on_orig"]
                 )
                 msg = (
-                    f"  {offset_group}/{scenario}: density={row['density_unchanged']}, "
+                    f"  {experiment_group}/{scenario}: density={row['density_unchanged']}, "
                     f"avg_degree={row['avg_degree_unchanged']}, "
                     f"capacity={row['capacity_unchanged_on_orig']} -> {ok}"
                 )
