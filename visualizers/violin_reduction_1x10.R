@@ -119,7 +119,7 @@ trend_centers <- plotdata %>%
   mutate(x_pos = OD + treat_offsets[as.character(treat)])
 
 y_min <- 0
-y_max <- max(plotdata$reduction, na.rm = TRUE)
+y_max <- stats::quantile(plotdata$reduction, 0.99, na.rm = TRUE)
 y_max <- ceiling(y_max / 0.05) * 0.05
 y_span <- y_max - y_min
 

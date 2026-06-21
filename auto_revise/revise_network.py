@@ -1,6 +1,7 @@
 import argparse
 import math
 import os
+import shutil
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Tuple
 
@@ -24,11 +25,14 @@ FLOW_DIR = os.path.join(BASE_DIR, "flow", "flow10")
 OUTPUT_DIR = os.path.join(BASE_DIR, "auto_revise", "output")
 VIS_DIR = os.path.join(OUTPUT_DIR, "visualizations")
 
-TOP_CONGESTED_PERCENT = 0.10
+TOP_CONGESTED_PERCENT = 0.20
 CAPACITY_MULTIPLIER = 1.2
-SPEED_LIMIT_MULTIPLIER = 1.2
+SPEED_LIMIT_MULTIPLIER = 1.5
+TARGET_METRIC_CHANGE = 0.10  # used by `proportional` strategy: 10% network-level change
 MAX_EXTRA_PER_NEW = 3
 MAX_DEGREE = 4
+REFERENCE_EXPERIMENT_GROUP = NEIGHBOR_EXPERIMENTS[0][0]
+REUSABLE_ATTRIBUTE_SCENARIOS = {"modified_capacity", "modified_speed_limit"}
 
 
 def recalculate_free_flow_time(length: pd.Series, speed_limit: pd.Series, fallback: pd.Series) -> pd.Series:
@@ -98,6 +102,99 @@ def read_links(path: str) -> pd.DataFrame:
         "attr7",
     ]
     return links
+
+
+def scenario_output_paths(city_id: int, scenario: str, experiment_group: str) -> Tuple[str, str]:
+    out_dir = os.path.join(OUTPUT_DIR, experiment_group, scenario)
+    node_name = f"{city_id}-{scenario}_node.csv"
+    link_name = f"{city_id}-{scenario}_link.csv"
+    return os.path.join(out_dir, node_name), os.path.join(out_dir, link_name)
+
+
+def build_revision_output_from_files(
+    city_id: int,
+    scenario: str,
+    experiment_group: str,
+    neighbor_seed: int,
+    original_node: str,
+    original_link: str,
+    revised_node: str,
+    revised_link: str,
+) -> RevisionOutput:
+    nodes = read_nodes(original_node)
+    links = read_links(original_link)
+    revised_nodes = read_nodes(revised_node)
+    revised_links = read_links(revised_link)
+
+    n_old = len(nodes)
+    e_old = len(links)
+    n_new = len(revised_nodes)
+    e_new = len(revised_links)
+    density_old = 2 * e_old / (n_old * (n_old - 1)) if n_old > 1 else 0.0
+    density_new = 2 * e_new / (n_new * (n_new - 1)) if n_new > 1 else 0.0
+    avg_degree_old = 2 * e_old / n_old if n_old > 0 else 0.0
+    avg_degree_new = 2 * e_new / n_new if n_new > 0 else 0.0
+
+    result = RevisionResult(
+        city_id=city_id,
+        scenario=scenario,
+        experiment_group=experiment_group,
+        neighbor_seed=neighbor_seed,
+        n_old=n_old,
+        e_old=e_old,
+        n_new=n_new,
+        e_new=e_new,
+        delta_n=n_new - n_old,
+        delta_e=e_new - e_old,
+        delta_e_actual=e_new - e_old,
+        density_old=density_old,
+        density_new=density_new,
+        avg_degree_old=avg_degree_old,
+        avg_degree_new=avg_degree_new,
+    )
+
+    return RevisionOutput(
+        result=result,
+        original_node=original_node,
+        original_link=original_link,
+        revised_node=revised_node,
+        revised_link=revised_link,
+        scenario=scenario,
+        city_id=city_id,
+        experiment_group=experiment_group,
+    )
+
+
+def reuse_reference_attribute_revision(
+    city_id: int,
+    scenario: str,
+    experiment_group: str,
+    neighbor_seed: int,
+) -> RevisionOutput | None:
+    if scenario not in REUSABLE_ATTRIBUTE_SCENARIOS or experiment_group == REFERENCE_EXPERIMENT_GROUP:
+        return None
+
+    ref_node, ref_link = scenario_output_paths(city_id, scenario, REFERENCE_EXPERIMENT_GROUP)
+    if not (os.path.exists(ref_node) and os.path.exists(ref_link)):
+        return None
+
+    out_node, out_link = scenario_output_paths(city_id, scenario, experiment_group)
+    os.makedirs(os.path.dirname(out_node), exist_ok=True)
+    shutil.copy2(ref_node, out_node)
+    shutil.copy2(ref_link, out_link)
+
+    original_node = os.path.join(NETWORK_DIR, f"{city_id}-original_node.csv")
+    original_link = os.path.join(NETWORK_DIR, f"{city_id}-original_link.csv")
+    return build_revision_output_from_files(
+        city_id,
+        scenario,
+        experiment_group,
+        neighbor_seed,
+        original_node,
+        original_link,
+        out_node,
+        out_link,
+    )
 
 
 def read_flow(path: str) -> pd.DataFrame:
@@ -241,6 +338,38 @@ def build_edge_ratio_list(flow: pd.DataFrame, links: pd.DataFrame) -> List[Tuple
     return edge_list
 
 
+def apply_ordered_metric_boost(
+    links: pd.DataFrame,
+    flow: pd.DataFrame,
+    attr: str,
+    max_multiplier: float,
+) -> None:
+    ratio_map = build_ratio_map(flow)
+    vc_series = links.apply(
+        lambda r: ratio_map.get((int(r["from"]), int(r["to"])), ratio_map.get((int(r["to"]), int(r["from"])), 0.0)),
+        axis=1,
+    ).astype(float)
+    metric = links[attr].astype(float)
+    target_increase = float(metric.sum()) * TARGET_METRIC_CHANGE
+    remaining = target_increase
+    multiplier = pd.Series(1.0, index=links.index)
+
+    for idx in vc_series.sort_values(ascending=False, kind="mergesort").index:
+        if remaining <= 1e-9:
+            break
+        base_value = float(metric.loc[idx])
+        if not np.isfinite(base_value) or base_value <= 0:
+            continue
+        max_delta = base_value * (max_multiplier - 1.0)
+        if max_delta <= 0:
+            continue
+        delta = min(max_delta, remaining)
+        multiplier.loc[idx] = 1.0 + delta / base_value
+        remaining -= delta
+
+    links[attr] = metric * multiplier
+
+
 def pick_top_edges(
     flow: pd.DataFrame,
     links: pd.DataFrame,
@@ -352,30 +481,65 @@ def revise_city(
         delta_e = 0
         all_nodes = nodes.copy()
         all_links = links.copy()
-        if scenario == "modified_capacity":
-            all_links["capacity"] = all_links["capacity"] * CAPACITY_MULTIPLIER
+
+        if revision_strategy == "proportional":
+            attr = "capacity" if scenario == "modified_capacity" else "speed_limit"
+            max_multiplier = CAPACITY_MULTIPLIER if scenario == "modified_capacity" else SPEED_LIMIT_MULTIPLIER
+            apply_ordered_metric_boost(all_links, flow, attr, max_multiplier)
+            if scenario == "modified_speed_limit":
+                all_links["free_flow_time"] = recalculate_free_flow_time(
+                    all_links["length"],
+                    all_links["speed_limit"],
+                    all_links["free_flow_time"],
+                )
         else:
-            all_links["speed_limit"] = all_links["speed_limit"] * SPEED_LIMIT_MULTIPLIER
-            all_links["free_flow_time"] = recalculate_free_flow_time(
-                all_links["length"],
-                all_links["speed_limit"],
-                all_links["free_flow_time"],
-            )
+            edge_list = build_edge_ratio_list(flow, links)
+            target_count = max(1, math.ceil(len(edge_list) * TOP_CONGESTED_PERCENT)) if edge_list else 0
+            top_edges = {build_edge_key(u, v) for u, v, _ in edge_list[:target_count]}
+            edge_keys = all_links.apply(lambda r: build_edge_key(int(r["from"]), int(r["to"])), axis=1)
+            mask = edge_keys.isin(top_edges)
+
+            if scenario == "modified_capacity":
+                all_links.loc[mask, "capacity"] = all_links.loc[mask, "capacity"] * CAPACITY_MULTIPLIER
+            else:
+                all_links.loc[mask, "speed_limit"] = all_links.loc[mask, "speed_limit"] * SPEED_LIMIT_MULTIPLIER
+                all_links.loc[mask, "free_flow_time"] = recalculate_free_flow_time(
+                    all_links.loc[mask, "length"],
+                    all_links.loc[mask, "speed_limit"],
+                    all_links.loc[mask, "free_flow_time"],
+                )
     else:
         candidates = build_edge_ratio_list(flow, links)
-        target_count = max(1, math.ceil(len(candidates) * TOP_CONGESTED_PERCENT)) if candidates else 0
-        delta_n = target_count
-
-        if scenario == "modified_density":
-            # Keep average degree fixed so density changes with N.
-            delta_e = calc_delta_e_avg_degree(avg_degree_old, delta_n)
-        elif scenario == "modified_degree":
-            # Keep density fixed so average degree changes with N.
-            max_delta_n = calc_max_density_preserving_nodes(density_old, n_old, MAX_DEGREE)
-            delta_n = max(0, min(delta_n, max_delta_n))
-            delta_e = calc_delta_e_density(density_old, n_old, e_old, delta_n)
+        if revision_strategy == "proportional":
+            if scenario == "modified_density":
+                # Closed-form: density_new / density_old = (n_old-1)/(n_old+dn-1) = 1 - TARGET
+                # ⇒ dn = (n_old - 1) × TARGET / (1 - TARGET)
+                delta_n = int(round((n_old - 1) * TARGET_METRIC_CHANGE / (1.0 - TARGET_METRIC_CHANGE)))
+                delta_e = calc_delta_e_avg_degree(avg_degree_old, delta_n)
+            elif scenario == "modified_degree":
+                # avg_deg_new / avg_deg_old = (n_old+dn-1)/(n_old-1) = 1 + TARGET
+                # ⇒ dn = (n_old - 1) × TARGET. delta_e then enforced by
+                # density-preserving formula; the builder's soft-relaxation
+                # (max_degree 4 → 5) fills the gap that strict 4 cannot.
+                delta_n = int(round((n_old - 1) * TARGET_METRIC_CHANGE))
+                delta_n = max(0, min(delta_n, len(candidates)))
+                delta_e = calc_delta_e_density(density_old, n_old, e_old, delta_n)
+            else:
+                raise ValueError(f"Unknown scenario: {scenario}")
         else:
-            raise ValueError(f"Unknown scenario: {scenario}")
+            target_count = max(1, math.ceil(len(candidates) * TOP_CONGESTED_PERCENT)) if candidates else 0
+            delta_n = target_count
+
+            if scenario == "modified_density":
+                # Keep average degree fixed so density changes with N.
+                delta_e = calc_delta_e_avg_degree(avg_degree_old, delta_n)
+            elif scenario == "modified_degree":
+                # Keep density fixed so average degree changes with N.
+                max_delta_n = calc_max_density_preserving_nodes(density_old, n_old, MAX_DEGREE)
+                delta_n = max(0, min(delta_n, max_delta_n))
+                delta_e = calc_delta_e_density(density_old, n_old, e_old, delta_n)
+            else:
+                raise ValueError(f"Unknown scenario: {scenario}")
 
         if delta_e < 0:
             delta_e = 0
@@ -394,7 +558,7 @@ def revise_city(
             all_nodes = nodes.copy()
             all_links = links.copy()
             edges_added = 0
-        elif revision_strategy == "congested_edges":
+        elif revision_strategy in {"congested_edges", "proportional"}:
             all_nodes, all_links, edges_added, actual_delta_n = build_congested_edge_network(
                 nodes,
                 links,
@@ -407,6 +571,7 @@ def revise_city(
                 max_extra_per_new=MAX_EXTRA_PER_NEW,
                 max_degree=MAX_DEGREE,
                 random_seed=random_seed,
+                relaxed_max_degree=(MAX_DEGREE + 1 if revision_strategy == "proportional" and scenario == "modified_degree" else 0),
             )
             delta_n = actual_delta_n
             if scenario == "modified_density":
@@ -430,31 +595,8 @@ def revise_city(
                 random_seed=random_seed,
             )
 
-    if scenario == "modified_density":
-        out_dir = os.path.join(OUTPUT_DIR, experiment_group, "modified_density")
-    elif scenario == "modified_degree":
-        out_dir = os.path.join(OUTPUT_DIR, experiment_group, "modified_degree")
-    elif scenario == "modified_capacity":
-        out_dir = os.path.join(OUTPUT_DIR, experiment_group, "modified_capacity")
-    else:
-        out_dir = os.path.join(OUTPUT_DIR, experiment_group, "modified_speed_limit")
-    os.makedirs(out_dir, exist_ok=True)
-
-    if scenario == "modified_density":
-        node_name = f"{city_id}-modified_density_node.csv"
-        link_name = f"{city_id}-modified_density_link.csv"
-    elif scenario == "modified_degree":
-        node_name = f"{city_id}-modified_degree_node.csv"
-        link_name = f"{city_id}-modified_degree_link.csv"
-    elif scenario == "modified_capacity":
-        node_name = f"{city_id}-modified_capacity_node.csv"
-        link_name = f"{city_id}-modified_capacity_link.csv"
-    else:
-        node_name = f"{city_id}-modified_speed_limit_node.csv"
-        link_name = f"{city_id}-modified_speed_limit_link.csv"
-
-    out_node = os.path.join(out_dir, node_name)
-    out_link = os.path.join(out_dir, link_name)
+    out_node, out_link = scenario_output_paths(city_id, scenario, experiment_group)
+    os.makedirs(os.path.dirname(out_node), exist_ok=True)
 
     all_nodes.to_csv(out_node, header=False, index=False)
     all_links.to_csv(out_link, header=False, index=False)
@@ -498,10 +640,13 @@ def revise_city(
 def choose_revision_strategy() -> str:
     print("Select revision strategy:")
     print("  1. edge_count       - previous behavior: delta_n is 10% of congested edges")
-    print("  2. congested_edges  - split 10% congested edges, then add edges to satisfy controls")
-    choice = input("Enter 1 or 2 [default: 1]: ").strip()
+    print("  2. congested_edges  - split top-X% congested edges, then add edges to satisfy controls")
+    print("  3. proportional     - V/C-weighted: per-edge boost so total metric changes by 10%")
+    choice = input("Enter 1, 2 or 3 [default: 1]: ").strip()
     if choice == "2":
         return "congested_edges"
+    if choice == "3":
+        return "proportional"
     return "edge_count"
 
 
@@ -520,7 +665,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate revised network variants.")
     parser.add_argument(
         "--strategy",
-        choices=["edge_count", "congested_edges"],
+        choices=["edge_count", "congested_edges", "proportional"],
         help="Revision strategy. If omitted, prompt interactively.",
     )
     parser.add_argument("--city-id", type=int, help="Run one city only.")
@@ -531,6 +676,10 @@ def main() -> None:
         "--experiment-group",
         choices=[experiment_group for experiment_group, _ in NEIGHBOR_EXPERIMENTS],
         help="Run one neighbor-seed experiment group only.",
+    )
+    parser.add_argument(
+        "--scenarios",
+        help="Comma-separated subset of scenarios (modified_density,modified_degree,modified_capacity,modified_speed_limit). Default: all four.",
     )
     args = parser.parse_args()
 
@@ -556,6 +705,7 @@ def main() -> None:
 
     results: List[RevisionResult] = []
     outputs: List[RevisionOutput] = []
+    reused_attribute_cases = 0
 
     tasks: List[Tuple[int, str, str, int]] = []
     city_ids = [city_id_filter] if city_id_filter is not None else range(1, 141)
@@ -568,12 +718,18 @@ def main() -> None:
         for experiment_group, neighbor_seed in NEIGHBOR_EXPERIMENTS:
             if args.experiment_group is not None and experiment_group != args.experiment_group:
                 continue
-            for scenario in [
+            all_scenarios = [
                 "modified_density",
                 "modified_degree",
                 "modified_capacity",
                 "modified_speed_limit",
-            ]:
+            ]
+            if args.scenarios:
+                requested = {s.strip() for s in args.scenarios.split(",") if s.strip()}
+                scenarios = [s for s in all_scenarios if s in requested]
+            else:
+                scenarios = all_scenarios
+            for scenario in scenarios:
                 tasks.append((city_id, scenario, experiment_group, neighbor_seed))
 
     if args.plots_only:
@@ -596,15 +752,30 @@ def main() -> None:
         return
 
     for city_id, scenario, experiment_group, neighbor_seed in tqdm(tasks, desc="Revising", unit="case"):
-        output = revise_city(
+        output = reuse_reference_attribute_revision(
             city_id,
             scenario,
-            revision_strategy,
-            experiment_group=experiment_group,
-            neighbor_seed=neighbor_seed,
+            experiment_group,
+            neighbor_seed,
         )
+        if output is not None:
+            reused_attribute_cases += 1
+        else:
+            output = revise_city(
+                city_id,
+                scenario,
+                revision_strategy,
+                experiment_group=experiment_group,
+                neighbor_seed=neighbor_seed,
+            )
         results.append(output.result)
         outputs.append(output)
+
+    if reused_attribute_cases:
+        print(
+            f"Reused {REFERENCE_EXPERIMENT_GROUP} files for "
+            f"{reused_attribute_cases} capacity/speed-limit cases."
+        )
 
     if not results:
         checked_flow = find_flow_path(1)

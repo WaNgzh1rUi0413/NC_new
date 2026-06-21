@@ -3,7 +3,9 @@ param(
     [string]$Mode = "both",
     [string]$CityFilter = "",
     [int]$MaxWorkers = 0,
-    [string[]]$ExperimentGroups = @()
+    [string[]]$ExperimentGroups = @(),
+    [string[]]$Scenarios = @(),
+    [switch]$SkipExisting
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,6 +16,8 @@ $revisedDir = Join-Path $repoRoot "revised_network"
 $logDir = Join-Path $scriptDir "logs\assignment"
 $buildStamp = Join-Path $logDir ".optimized-build.stamp"
 $buildSignature = "g++ -std=c++14 -O2 -DNDEBUG -fopenmp v4-neighbor-seed-groups"
+$referenceExperimentGroup = "neighbor_seed_01"
+$reusableAttributeScenarios = @("modified_capacity", "modified_speed_limit")
 
 if ($MaxWorkers -le 0) {
     $MaxWorkers = [Math]::Min([Environment]::ProcessorCount, 8)
@@ -23,6 +27,55 @@ if ($MaxWorkers -lt 1) {
 }
 
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+
+function Get-ScenarioSuffix {
+    param([string]$Base)
+
+    $dashIdx = $Base.IndexOf("-")
+    if ($dashIdx -lt 0) { return "" }
+    return $Base.Substring($dashIdx + 1)
+}
+
+function Test-ReusableAttributeScenario {
+    param(
+        [string]$Variant,
+        [string]$Scenario
+    )
+
+    if (-not $Variant -or $Variant -eq $referenceExperimentGroup) { return $false }
+    return $reusableAttributeScenarios -contains $Scenario
+}
+
+function Copy-ReusableAttributeFlows {
+    param([object[]]$VariantDirs)
+
+    $flowRoot = Join-Path $repoRoot "flow"
+    $refRoot = Join-Path $flowRoot $referenceExperimentGroup
+    if (-not (Test-Path $refRoot)) {
+        Write-Warning "Reference flow directory not found: $refRoot"
+        return
+    }
+
+    foreach ($variantDir in $VariantDirs) {
+        if ($variantDir.Name -eq $referenceExperimentGroup) { continue }
+        $dstRoot = Join-Path $flowRoot $variantDir.Name
+        New-Item -ItemType Directory -Force -Path $dstRoot | Out-Null
+
+        foreach ($scenario in $reusableAttributeScenarios) {
+            foreach ($od in 1..10) {
+                $dirName = "flow${od}_${scenario}"
+                $src = Join-Path $refRoot $dirName
+                $dst = Join-Path $dstRoot $dirName
+                if (-not (Test-Path $src)) {
+                    Write-Warning "Reference TA result missing: $src"
+                    continue
+                }
+                New-Item -ItemType Directory -Force -Path $dst | Out-Null
+                Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force
+            }
+        }
+    }
+}
 
 function Invoke-Compiler {
     $targets = @(
@@ -110,6 +163,34 @@ function Get-NetworkTasks {
             Write-Warning "Skip ${base}: missing center file"
             continue
         }
+        if ($Scenarios.Count -gt 0) {
+            $matched = $false
+            foreach ($scen in $Scenarios) {
+                if ($base.EndsWith("-$scen", [StringComparison]::OrdinalIgnoreCase)) { $matched = $true; break }
+            }
+            if (-not $matched) { continue }
+        }
+
+        $scenarioSuffix = Get-ScenarioSuffix $base
+        if (Test-ReusableAttributeScenario $Variant $scenarioSuffix) {
+            continue
+        }
+
+        if ($SkipExisting) {
+            $flowBase = Join-Path $repoRoot "flow"
+            if ($Variant) { $flowBase = Join-Path $flowBase $Variant }
+            $allExist = $true
+            for ($od = 1; $od -le 10; $od++) {
+                if ($scenarioSuffix -and $scenarioSuffix -ne "original") {
+                    $flowDir = Join-Path $flowBase ("flow{0}_{1}" -f $od, $scenarioSuffix)
+                } else {
+                    $flowDir = Join-Path $flowBase ("flow{0}" -f $od)
+                }
+                $flowFile = Join-Path $flowDir ("{0}_flow.csv" -f $base)
+                if (-not (Test-Path $flowFile)) { $allExist = $false; break }
+            }
+            if ($allExist) { continue }
+        }
 
         [pscustomobject]@{
             Base = $base
@@ -160,6 +241,7 @@ if ($Mode -in @("revised", "both")) {
         }
     }
     if ($variantDirs.Count -gt 0) {
+        Copy-ReusableAttributeFlows $variantDirs
         foreach ($variantDir in $variantDirs) {
             $tasks += @(Get-NetworkTasks $variantDir.FullName $variantDir.Name)
         }

@@ -1039,6 +1039,7 @@ def build_congested_edge_network(
     max_extra_per_new: int = 3,
     max_degree: int = 4,
     random_seed: int = 0,
+    relaxed_max_degree: int = 0,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, int, int]:
     rng = np.random.default_rng(random_seed)
     nodes_updated = nodes.copy()
@@ -1208,5 +1209,33 @@ def build_congested_edge_network(
 
         if remaining_edges == before:
             break
+
+    # Optional soft-relaxation pass: only if still short, allow target node
+    # degrees up to relaxed_max_degree to fill the remaining gap.
+    if remaining_edges > 0 and relaxed_max_degree > max_degree:
+        while remaining_edges > 0:
+            before = remaining_edges
+            links_updated, added = _add_local_edges(
+                nodes_updated,
+                links_updated,
+                new_ids,
+                remaining_edges,
+                templates,
+                fallback,
+                radii[-1],
+                max_extra_per_new,
+                split_map,
+                neighbor_map,
+                per_new_added,
+                degree_map,
+                relaxed_max_degree,
+                rng,
+            )
+            edges_added += added
+            remaining_edges -= added
+            if remaining_edges <= 0:
+                break
+            if remaining_edges == before:
+                break
 
     return nodes_updated, links_updated, edges_added, len(new_ids)

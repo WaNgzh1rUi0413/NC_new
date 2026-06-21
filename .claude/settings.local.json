@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "PowerShell(python -u visualizers\\\\reconstruction_flow_comparison.py --city-id 68)"
+      "PowerShell(python -u visualizers\\\\reconstruction_flow_comparison.py --city-id 68)",
+      "Bash(python -c ' *)",
+      "Bash(tail -15 /c/Users/Wlov3X/AppData/Local/Temp/claude/E--PycharmProjects-NC-new/beb85077-a665-491b-b8c0-e390fd75e077/tasks/bsrogzrpc.output)"
     ]
   }
 }
