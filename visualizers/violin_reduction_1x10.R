@@ -23,7 +23,23 @@ find_script_dir <- function() {
 script_dir <- find_script_dir()
 project_root <- if (basename(script_dir) == "visualizers") dirname(script_dir) else script_dir
 
-input_dir <- file.path(project_root, "carbon_emission_cal", "output")
+ratio_env <- trimws(Sys.getenv("RECONSTRUCTION_RATIO", ""))
+ratio_label <- ""
+if (ratio_env != "") {
+  ratio_num <- suppressWarnings(as.numeric(ratio_env))
+  if (!is.na(ratio_num) && ratio_num <= 1) ratio_num <- ratio_num * 100
+  ratio_label <- paste0("revise_", format(ratio_num, trim = TRUE, scientific = FALSE), "pct")
+}
+
+input_dir_env <- trimws(Sys.getenv("RECONSTRUCTION_INPUT_DIR", ""))
+if (input_dir_env != "") {
+  input_dir <- input_dir_env
+} else if (ratio_label != "") {
+  input_dir <- file.path(project_root, "carbon_emission_cal", "output", ratio_label)
+} else {
+  input_dir <- file.path(project_root, "carbon_emission_cal", "output")
+}
+
 out_dir <- file.path(project_root, "figures")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -267,6 +283,7 @@ p <- ggplot(plotdata, aes(x = x_pos, y = reduction)) +
   coord_cartesian(ylim = c(y_min, y_plot_max), clip = "on")
 
 experiment_label <- if (length(experiment_groups) == 1) experiment_groups[[1]] else "neighbor_seed_summary"
+if (ratio_label != "") experiment_label <- paste(experiment_label, ratio_label, sep = "_")
 out_file <- file.path(out_dir, paste0("carbon_reduction_violin_1x10_", experiment_label, ".svg"))
 ggsave(out_file, plot = p, device = "svg", width = 18, height = 5.8, dpi = 300, bg = "transparent")
 cat("Saved:", out_file, "\n")

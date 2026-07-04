@@ -11,6 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 NETWORK_DIR = PROJECT_ROOT / "network"
 REVISED_NETWORK_DIR = PROJECT_ROOT / "revised_network"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
+ORIGINAL_RESULTS_DIR = RESULTS_DIR / "original"
 STATIC_SCENARIOS = ("modified_capacity", "modified_speed_limit")
 DYNAMIC_SCENARIOS = ("modified_degree", "modified_density")
 
@@ -52,7 +53,7 @@ def main() -> None:
             for revised_node in sorted(group_dir.glob(f"*-{scenario}_node.csv")):
                 city_id = revised_node.name.split("-", 1)[0]
                 original_node = NETWORK_DIR / f"{city_id}-original_node.csv"
-                source_result = RESULTS_DIR / f"{city_id}_kcenter_k10_binary_search.csv"
+                source_result = ORIGINAL_RESULTS_DIR / f"{city_id}_kcenter_k10_binary_search.csv"
                 dest_result = result_dir / f"{city_id}-{scenario}_kcenter_k10_binary_search_revised.csv"
 
                 if not original_node.exists():

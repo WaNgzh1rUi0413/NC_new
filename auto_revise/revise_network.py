@@ -21,18 +21,48 @@ except ImportError:  # pragma: no cover - optional dependency
 
 BASE_DIR = r"e:\PycharmProjects\NC_new"
 NETWORK_DIR = os.path.join(BASE_DIR, "network")
-FLOW_DIR = os.path.join(BASE_DIR, "flow", "flow10")
+FLOW_ROOT_DIR = os.path.join(BASE_DIR, "flow")
+FLOW_DIR = os.path.join(FLOW_ROOT_DIR, "flow10")
 OUTPUT_DIR = os.path.join(BASE_DIR, "auto_revise", "output")
 VIS_DIR = os.path.join(OUTPUT_DIR, "visualizations")
 
 TOP_CONGESTED_PERCENT = 0.20
-CAPACITY_MULTIPLIER = 1.2
-SPEED_LIMIT_MULTIPLIER = 1.5
-TARGET_METRIC_CHANGE = 0.10  # used by `proportional` strategy: 10% network-level change
+CAPACITY_MULTIPLIER = 1.20
+SPEED_LIMIT_MULTIPLIER = 1.20
+TARGET_METRIC_CHANGE = 0.20  # used by `proportional` strategy: network-level change
+TARGET_TOLERANCE = 1e-6
 MAX_EXTRA_PER_NEW = 3
-MAX_DEGREE = 4
+MAX_DEGREE = 5
+ALLOW_PARTIAL_DEGREE = False
+RANKING_OD = 10
 REFERENCE_EXPERIMENT_GROUP = NEIGHBOR_EXPERIMENTS[0][0]
 REUSABLE_ATTRIBUTE_SCENARIOS = {"modified_capacity", "modified_speed_limit"}
+REVISED_NETWORK_DIR = os.path.join(BASE_DIR, "revised_network")
+
+
+def parse_change_ratio(value: float) -> float:
+    ratio = float(value)
+    if ratio < 0:
+        raise ValueError("--change-ratio must be non-negative")
+    if ratio > 1:
+        ratio = ratio / 100.0
+    return ratio
+
+
+def configure_change_ratio(value: float) -> None:
+    global TARGET_METRIC_CHANGE, CAPACITY_MULTIPLIER, SPEED_LIMIT_MULTIPLIER
+    TARGET_METRIC_CHANGE = parse_change_ratio(value)
+    CAPACITY_MULTIPLIER = 1.0 + TARGET_METRIC_CHANGE
+    SPEED_LIMIT_MULTIPLIER = 1.0 + TARGET_METRIC_CHANGE
+
+
+class SkippedRevision(Exception):
+    def __init__(self, city_id: int, scenario: str, experiment_group: str, reason: str):
+        super().__init__(reason)
+        self.city_id = city_id
+        self.scenario = scenario
+        self.experiment_group = experiment_group
+        self.reason = reason
 
 
 def recalculate_free_flow_time(length: pd.Series, speed_limit: pd.Series, fallback: pd.Series) -> pd.Series:
@@ -40,6 +70,38 @@ def recalculate_free_flow_time(length: pd.Series, speed_limit: pd.Series, fallba
     updated = fallback.copy()
     updated.loc[valid_speed] = length.loc[valid_speed] / speed_limit.loc[valid_speed] / 3600.0
     return updated
+
+
+def apply_mean_attributes_to_added_edges(
+    original_nodes: pd.DataFrame,
+    original_links: pd.DataFrame,
+    revised_links: pd.DataFrame,
+) -> pd.DataFrame:
+    original_node_ids = set(original_nodes["node_id"].astype(float))
+    added_mask = ~(
+        revised_links["from"].astype(float).isin(original_node_ids)
+        & revised_links["to"].astype(float).isin(original_node_ids)
+    )
+    if not added_mask.any():
+        return revised_links
+
+    revised_links = revised_links.copy()
+    mean_capacity = float(original_links["capacity"].mean())
+    mean_speed_limit = float(original_links["speed_limit"].mean())
+    mean_attr6 = float(original_links["attr6"].mean())
+    mean_attr7 = float(original_links["attr7"].mean())
+    mean_free_flow_time = float(original_links["free_flow_time"].mean())
+
+    revised_links.loc[added_mask, "capacity"] = mean_capacity
+    revised_links.loc[added_mask, "speed_limit"] = mean_speed_limit
+    revised_links.loc[added_mask, "attr6"] = mean_attr6
+    revised_links.loc[added_mask, "attr7"] = mean_attr7
+    revised_links.loc[added_mask, "free_flow_time"] = recalculate_free_flow_time(
+        revised_links.loc[added_mask, "length"],
+        revised_links.loc[added_mask, "speed_limit"],
+        pd.Series(mean_free_flow_time, index=revised_links.index[added_mask]),
+    )
+    return revised_links
 
 
 @dataclass
@@ -109,6 +171,36 @@ def scenario_output_paths(city_id: int, scenario: str, experiment_group: str) ->
     node_name = f"{city_id}-{scenario}_node.csv"
     link_name = f"{city_id}-{scenario}_link.csv"
     return os.path.join(out_dir, node_name), os.path.join(out_dir, link_name)
+
+
+def remove_revision_files(city_id: int, scenario: str, experiment_group: str) -> None:
+    node_path, link_path = scenario_output_paths(city_id, scenario, experiment_group)
+    revised_node = os.path.join(REVISED_NETWORK_DIR, experiment_group, f"{city_id}-{scenario}_node.csv")
+    revised_link = os.path.join(REVISED_NETWORK_DIR, experiment_group, f"{city_id}-{scenario}_link.csv")
+    ta_dir = os.path.join(REVISED_NETWORK_DIR, experiment_group, "traffic_assignment_input")
+    ta_base = os.path.join(ta_dir, f"{city_id}-{scenario}new")
+    paths = [
+        node_path,
+        link_path,
+        revised_node,
+        revised_link,
+        f"{ta_base}_node.csv",
+        f"{ta_base}_link.csv",
+        f"{ta_base}_od.csv",
+    ]
+    for od in range(1, 11):
+        paths.append(
+            os.path.join(
+                BASE_DIR,
+                "flow",
+                experiment_group,
+                f"flow{od}_{scenario}",
+                f"{city_id}-{scenario}_flow.csv",
+            )
+        )
+    for path in paths:
+        if os.path.exists(path):
+            os.remove(path)
 
 
 def build_revision_output_from_files(
@@ -217,14 +309,24 @@ def read_flow(path: str) -> pd.DataFrame:
 
 
 def find_flow_path(city_id: int) -> str:
+    od_dir = f"flow{RANKING_OD}"
     candidates = [
-        os.path.join(FLOW_DIR, f"{city_id}-original_flow.csv"),
-        os.path.join(FLOW_DIR, f"{city_id}_flow.csv"),
+        os.path.join(FLOW_ROOT_DIR, "original", od_dir, f"{city_id}-original_flow.csv"),
+        os.path.join(FLOW_ROOT_DIR, "original", od_dir, f"{city_id}_flow.csv"),
+        os.path.join(FLOW_ROOT_DIR, od_dir, f"{city_id}-original_flow.csv"),
+        os.path.join(FLOW_ROOT_DIR, od_dir, f"{city_id}_flow.csv"),
     ]
+    if RANKING_OD == 10:
+        candidates.extend(
+            [
+                os.path.join(FLOW_DIR, f"{city_id}-original_flow.csv"),
+                os.path.join(FLOW_DIR, f"{city_id}_flow.csv"),
+            ]
+        )
     for path in candidates:
         if os.path.exists(path):
             return path
-    return candidates[0]
+    return ""
 
 
 def build_template_map(flow: pd.DataFrame, fallback: EdgeTemplate) -> Dict[int, EdgeTemplate]:
@@ -482,32 +584,15 @@ def revise_city(
         all_nodes = nodes.copy()
         all_links = links.copy()
 
-        if revision_strategy == "proportional":
-            attr = "capacity" if scenario == "modified_capacity" else "speed_limit"
-            max_multiplier = CAPACITY_MULTIPLIER if scenario == "modified_capacity" else SPEED_LIMIT_MULTIPLIER
-            apply_ordered_metric_boost(all_links, flow, attr, max_multiplier)
-            if scenario == "modified_speed_limit":
-                all_links["free_flow_time"] = recalculate_free_flow_time(
-                    all_links["length"],
-                    all_links["speed_limit"],
-                    all_links["free_flow_time"],
-                )
+        if scenario == "modified_capacity":
+            all_links["capacity"] = all_links["capacity"] * CAPACITY_MULTIPLIER
         else:
-            edge_list = build_edge_ratio_list(flow, links)
-            target_count = max(1, math.ceil(len(edge_list) * TOP_CONGESTED_PERCENT)) if edge_list else 0
-            top_edges = {build_edge_key(u, v) for u, v, _ in edge_list[:target_count]}
-            edge_keys = all_links.apply(lambda r: build_edge_key(int(r["from"]), int(r["to"])), axis=1)
-            mask = edge_keys.isin(top_edges)
-
-            if scenario == "modified_capacity":
-                all_links.loc[mask, "capacity"] = all_links.loc[mask, "capacity"] * CAPACITY_MULTIPLIER
-            else:
-                all_links.loc[mask, "speed_limit"] = all_links.loc[mask, "speed_limit"] * SPEED_LIMIT_MULTIPLIER
-                all_links.loc[mask, "free_flow_time"] = recalculate_free_flow_time(
-                    all_links.loc[mask, "length"],
-                    all_links.loc[mask, "speed_limit"],
-                    all_links.loc[mask, "free_flow_time"],
-                )
+            all_links["speed_limit"] = all_links["speed_limit"] * SPEED_LIMIT_MULTIPLIER
+            all_links["free_flow_time"] = recalculate_free_flow_time(
+                all_links["length"],
+                all_links["speed_limit"],
+                all_links["free_flow_time"],
+            )
     else:
         candidates = build_edge_ratio_list(flow, links)
         if revision_strategy == "proportional":
@@ -571,7 +656,7 @@ def revise_city(
                 max_extra_per_new=MAX_EXTRA_PER_NEW,
                 max_degree=MAX_DEGREE,
                 random_seed=random_seed,
-                relaxed_max_degree=(MAX_DEGREE + 1 if revision_strategy == "proportional" and scenario == "modified_degree" else 0),
+                relaxed_max_degree=0,
             )
             delta_n = actual_delta_n
             if scenario == "modified_density":
@@ -595,6 +680,8 @@ def revise_city(
                 random_seed=random_seed,
             )
 
+        all_links = apply_mean_attributes_to_added_edges(nodes, links, all_links)
+
     out_node, out_link = scenario_output_paths(city_id, scenario, experiment_group)
     os.makedirs(os.path.dirname(out_node), exist_ok=True)
 
@@ -606,6 +693,20 @@ def revise_city(
     delta_e_actual = e_new - e_old
     density_new = 2 * e_new / (n_new * (n_new - 1)) if n_new > 1 else 0.0
     avg_degree_new = 2 * e_new / n_new if n_new > 0 else 0.0
+
+    if revision_strategy == "proportional" and scenario == "modified_degree" and not ALLOW_PARTIAL_DEGREE:
+        achieved = avg_degree_new / avg_degree_old - 1.0 if avg_degree_old > 0 else 0.0
+        if achieved + TARGET_TOLERANCE < TARGET_METRIC_CHANGE:
+            remove_revision_files(city_id, scenario, experiment_group)
+            raise SkippedRevision(
+                city_id,
+                scenario,
+                experiment_group,
+                (
+                    f"target +{TARGET_METRIC_CHANGE*100:.1f}% degree not reachable "
+                    f"under max_degree={MAX_DEGREE}; achieved {achieved*100:.4f}%"
+                ),
+            )
 
     result = RevisionResult(
         city_id=city_id,
@@ -641,7 +742,7 @@ def choose_revision_strategy() -> str:
     print("Select revision strategy:")
     print("  1. edge_count       - previous behavior: delta_n is 10% of congested edges")
     print("  2. congested_edges  - split top-X% congested edges, then add edges to satisfy controls")
-    print("  3. proportional     - V/C-weighted: per-edge boost so total metric changes by 10%")
+    print("  3. proportional     - topology scenarios target a 20% network-level change")
     choice = input("Enter 1, 2 or 3 [default: 1]: ").strip()
     if choice == "2":
         return "congested_edges"
@@ -662,6 +763,7 @@ def choose_city_id() -> int | None:
 
 
 def main() -> None:
+    global ALLOW_PARTIAL_DEGREE, OUTPUT_DIR, VIS_DIR, RANKING_OD
     parser = argparse.ArgumentParser(description="Generate revised network variants.")
     parser.add_argument(
         "--strategy",
@@ -669,6 +771,7 @@ def main() -> None:
         help="Revision strategy. If omitted, prompt interactively.",
     )
     parser.add_argument("--city-id", type=int, help="Run one city only.")
+    parser.add_argument("--city-ids", help="Comma-separated city ids to run.")
     parser.add_argument("--all-cities", action="store_true", help="Run all available cities without prompting.")
     parser.add_argument("--skip-plots", action="store_true", help="Skip before/after visualization generation.")
     parser.add_argument("--plots-only", action="store_true", help="Generate visualizations from existing revised CSV files.")
@@ -681,20 +784,69 @@ def main() -> None:
         "--scenarios",
         help="Comma-separated subset of scenarios (modified_density,modified_degree,modified_capacity,modified_speed_limit). Default: all four.",
     )
+    parser.add_argument(
+        "--allow-partial-degree",
+        action="store_true",
+        help="Keep modified_degree outputs even when the achieved average-degree increase is below TARGET_METRIC_CHANGE.",
+    )
+    parser.add_argument(
+        "--change-ratio",
+        type=float,
+        default=TARGET_METRIC_CHANGE,
+        help="Modification ratio for all four indicators. Use 0.1 or 10 for 10%%; 0.2 or 20 for 20%%.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        help="Directory for revised-network generation outputs. Defaults to auto_revise/output.",
+    )
+    parser.add_argument(
+        "--ranking-od",
+        type=int,
+        default=RANKING_OD,
+        choices=range(1, 11),
+        metavar="{1..10}",
+        help="Use this OD multiplier's original flow for V/C ranking. Default: 10.",
+    )
     args = parser.parse_args()
+    ALLOW_PARTIAL_DEGREE = args.allow_partial_degree
+    RANKING_OD = args.ranking_od
+    configure_change_ratio(args.change_ratio)
+    if args.output_dir:
+        OUTPUT_DIR = os.path.abspath(args.output_dir)
+        VIS_DIR = os.path.join(OUTPUT_DIR, "visualizations")
 
-    if args.city_id is not None and args.all_cities:
-        parser.error("--city-id and --all-cities cannot be used together")
+    city_id_modes = sum(
+        1
+        for selected in (args.city_id is not None, bool(args.city_ids), args.all_cities)
+        if selected
+    )
+    if city_id_modes > 1:
+        parser.error("--city-id, --city-ids, and --all-cities cannot be used together")
+
+    city_id_list = None
+    if args.city_ids:
+        try:
+            city_id_list = [int(value.strip()) for value in args.city_ids.split(",") if value.strip()]
+        except ValueError as exc:
+            parser.error(f"--city-ids must contain integers only: {exc}")
 
     revision_strategy = args.strategy or choose_revision_strategy()
-    if args.all_cities:
+    if city_id_list is not None:
+        city_id_filter = None
+    elif args.all_cities:
         city_id_filter = None
     elif args.city_id is not None:
         city_id_filter = args.city_id
     else:
         city_id_filter = choose_city_id()
     print(f"Revision strategy: {revision_strategy}")
-    if city_id_filter is None:
+    print(f"Change ratio: {TARGET_METRIC_CHANGE*100:.4g}%")
+    print(f"Flow ranking OD: {RANKING_OD}")
+    print("Flow fallback: disabled; requested OD flow is required")
+    print(f"Output directory: {OUTPUT_DIR}")
+    if city_id_list is not None:
+        print(f"City selection: {len(city_id_list)} ids")
+    elif city_id_filter is None:
         print("City selection: all")
     else:
         print(f"City selection: {city_id_filter}")
@@ -705,10 +857,14 @@ def main() -> None:
 
     results: List[RevisionResult] = []
     outputs: List[RevisionOutput] = []
+    skipped_rows: List[Dict[str, object]] = []
     reused_attribute_cases = 0
 
     tasks: List[Tuple[int, str, str, int]] = []
-    city_ids = [city_id_filter] if city_id_filter is not None else range(1, 141)
+    if city_id_list is not None:
+        city_ids = city_id_list
+    else:
+        city_ids = [city_id_filter] if city_id_filter is not None else range(1, 141)
     for city_id in city_ids:
         node_path = os.path.join(NETWORK_DIR, f"{city_id}-original_node.csv")
         link_path = os.path.join(NETWORK_DIR, f"{city_id}-original_link.csv")
@@ -761,13 +917,25 @@ def main() -> None:
         if output is not None:
             reused_attribute_cases += 1
         else:
-            output = revise_city(
-                city_id,
-                scenario,
-                revision_strategy,
-                experiment_group=experiment_group,
-                neighbor_seed=neighbor_seed,
-            )
+            try:
+                output = revise_city(
+                    city_id,
+                    scenario,
+                    revision_strategy,
+                    experiment_group=experiment_group,
+                    neighbor_seed=neighbor_seed,
+                )
+            except SkippedRevision as exc:
+                skipped_rows.append(
+                    {
+                        "city_id": exc.city_id,
+                        "scenario": exc.scenario,
+                        "experiment_group": exc.experiment_group,
+                        "neighbor_seed": neighbor_seed,
+                        "reason": exc.reason,
+                    }
+                )
+                continue
         results.append(output.result)
         outputs.append(output)
 
@@ -778,6 +946,17 @@ def main() -> None:
         )
 
     if not results:
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        skipped_name = "degree_skipped_cities.csv"
+        if args.experiment_group is not None:
+            skipped_name = f"degree_skipped_cities_{args.experiment_group}.csv"
+        skipped_path = os.path.join(OUTPUT_DIR, skipped_name)
+        pd.DataFrame(
+            skipped_rows,
+            columns=["city_id", "scenario", "experiment_group", "neighbor_seed", "reason"],
+        ).to_csv(skipped_path, index=False)
+        if skipped_rows:
+            print(f"Skipped {len(skipped_rows)} degree cases; details: {skipped_path}")
         checked_flow = find_flow_path(1)
         print(
             "No revision tasks found. Check NETWORK_DIR/FLOW_DIR and file naming. "
@@ -811,6 +990,18 @@ def main() -> None:
         summary_name = f"revision_summary_{args.experiment_group}.csv"
     summary_path = os.path.join(OUTPUT_DIR, summary_name)
     summary.to_csv(summary_path, index=False)
+
+    skipped_name = "degree_skipped_cities.csv"
+    if args.experiment_group is not None:
+        skipped_name = f"degree_skipped_cities_{args.experiment_group}.csv"
+    skipped_path = os.path.join(OUTPUT_DIR, skipped_name)
+    skipped_df = pd.DataFrame(
+        skipped_rows,
+        columns=["city_id", "scenario", "experiment_group", "neighbor_seed", "reason"],
+    )
+    skipped_df.to_csv(skipped_path, index=False)
+    if skipped_rows:
+        print(f"Skipped {len(skipped_rows)} degree cases; details: {skipped_path}")
 
 
 if __name__ == "__main__":

@@ -2,10 +2,11 @@ param(
     [ValidateSet("network", "revised", "both")]
     [string]$Mode = "both",
     [string]$CityFilter = "",
+    [string]$CityIds = "",
     [int]$MaxWorkers = 0,
     [string[]]$ExperimentGroups = @(),
     [string[]]$Scenarios = @(),
-    [switch]$SkipExisting
+    [string]$OriginalFlowGroup = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,6 +35,33 @@ function Get-ScenarioSuffix {
     $dashIdx = $Base.IndexOf("-")
     if ($dashIdx -lt 0) { return "" }
     return $Base.Substring($dashIdx + 1)
+}
+
+function Parse-CityIds {
+    param([string]$Raw)
+
+    $set = [System.Collections.Generic.HashSet[int]]::new()
+    if (-not $Raw) { return $set }
+    foreach ($part in $Raw.Split(",")) {
+        $text = $part.Trim()
+        if (-not $text) { continue }
+        if ($text.Contains("-")) {
+            $bounds = $text.Split("-", 2)
+            $start = 0
+            $end = 0
+            if ([int]::TryParse($bounds[0].Trim(), [ref]$start) -and [int]::TryParse($bounds[1].Trim(), [ref]$end)) {
+                if ($start -le $end) {
+                    foreach ($id in $start..$end) { [void]$set.Add($id) }
+                } else {
+                    foreach ($id in $end..$start) { [void]$set.Add($id) }
+                }
+            }
+        } else {
+            $id = 0
+            if ([int]::TryParse($text, [ref]$id)) { [void]$set.Add($id) }
+        }
+    }
+    return $set
 }
 
 function Test-ReusableAttributeScenario {
@@ -132,9 +160,10 @@ function Get-NetworkTasks {
         return
     }
 
+    $citySet = Parse-CityIds $CityIds
     $pattern = "*_link.csv"
-    if ($CityFilter) {
-        $pattern = "$CityFilter-*_link.csv"
+    if ($CityFilter -and $citySet.Count -eq 0) {
+        [void]$citySet.Add([int]$CityFilter)
     }
 
     foreach ($linkFile in Get-ChildItem -Path $SourceDir -Filter $pattern -File | Sort-Object Name) {
@@ -143,6 +172,11 @@ function Get-NetworkTasks {
         }
 
         $base = $linkFile.BaseName.Substring(0, $linkFile.BaseName.Length - "_link".Length)
+        $dashIdx = $base.IndexOf("-")
+        if ($dashIdx -lt 0) { continue }
+        $cityId = 0
+        if (-not [int]::TryParse($base.Substring(0, $dashIdx), [ref]$cityId)) { continue }
+        if ($citySet.Count -gt 0 -and -not $citySet.Contains($cityId)) { continue }
         $nodeFile = Join-Path $SourceDir "${base}_node.csv"
         $centerBase = $base
         if ($centerBase.EndsWith("-original", [StringComparison]::OrdinalIgnoreCase)) {
@@ -153,7 +187,7 @@ function Get-NetworkTasks {
             $centerResultDir = Join-Path $centerResultDir $Variant
         }
         $centerRevised = Join-Path $centerResultDir "${centerBase}_kcenter_k10_binary_search_revised.csv"
-        $centerPlain = Join-Path $repoRoot "k_center\results\${centerBase}_kcenter_k10_binary_search.csv"
+        $centerPlain = Join-Path $repoRoot "k_center\results\original\${centerBase}_kcenter_k10_binary_search.csv"
 
         if (-not (Test-Path $nodeFile)) {
             Write-Warning "Skip ${base}: missing node file"
@@ -174,22 +208,6 @@ function Get-NetworkTasks {
         $scenarioSuffix = Get-ScenarioSuffix $base
         if (Test-ReusableAttributeScenario $Variant $scenarioSuffix) {
             continue
-        }
-
-        if ($SkipExisting) {
-            $flowBase = Join-Path $repoRoot "flow"
-            if ($Variant) { $flowBase = Join-Path $flowBase $Variant }
-            $allExist = $true
-            for ($od = 1; $od -le 10; $od++) {
-                if ($scenarioSuffix -and $scenarioSuffix -ne "original") {
-                    $flowDir = Join-Path $flowBase ("flow{0}_{1}" -f $od, $scenarioSuffix)
-                } else {
-                    $flowDir = Join-Path $flowBase ("flow{0}" -f $od)
-                }
-                $flowFile = Join-Path $flowDir ("{0}_flow.csv" -f $base)
-                if (-not (Test-Path $flowFile)) { $allExist = $false; break }
-            }
-            if ($allExist) { continue }
         }
 
         [pscustomobject]@{
@@ -228,7 +246,7 @@ $godExe = Join-Path $scriptDir "gOD.exe"
 $igpExe = Join-Path $scriptDir "temp.exe"
 $tasks = @()
 if ($Mode -in @("network", "both")) {
-    $tasks += @(Get-NetworkTasks $networkDir)
+    $tasks += @(Get-NetworkTasks $networkDir $OriginalFlowGroup)
 }
 if ($Mode -in @("revised", "both")) {
     $variantDirs = @(Get-ChildItem -Path $revisedDir -Directory -Filter "neighbor_seed_*" | Sort-Object Name)
@@ -292,7 +310,12 @@ $worker = {
         Invoke-LoggedProcess $DataExe $dataArgs $logFile
         Set-Location $RepoRoot
 
-        $intermediateDir = Join-Path $Task.SourceDir "traffic_assignment_input"
+        if ($Task.Base -like "*modified_*") {
+            $intermediateDir = Join-Path $Task.SourceDir "traffic_assignment_input"
+        } else {
+            $flowGroup = if ($Task.Variant) { $Task.Variant } else { "original" }
+            $intermediateDir = Join-Path $RepoRoot "flow\$flowGroup\traffic_assignment_input"
+        }
         $newNode = Join-Path $intermediateDir "$($Task.Base)new_node.csv"
         $newLink = Join-Path $intermediateDir "$($Task.Base)new_link.csv"
         if (-not ((Test-Path $newNode) -and (Test-Path $newLink))) {
@@ -332,6 +355,9 @@ $script:failedCount = 0
 Write-Host "Running $($tasks.Count) network tasks with $MaxWorkers workers."
 if ($CityFilter) {
     Write-Host "City filter: $CityFilter"
+}
+if ($CityIds) {
+    Write-Host "City ids: $CityIds"
 }
 Write-Host "Worker logs: $logDir"
 

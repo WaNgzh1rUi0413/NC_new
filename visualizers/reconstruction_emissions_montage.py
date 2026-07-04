@@ -439,7 +439,7 @@ def validate_city(city_id: int, experiment_groups: list[str], display_group: str
 
 
 def main() -> None:
-    global OUTPUT_GROUP
+    global OUTPUT_GROUP, REVISED_DIR, EMISSION_OUTPUT_DIR, OUTPUT_DIR
     parser = argparse.ArgumentParser(
         description="Plot 3x5 original and reconstructed carbon-emission intensity surfaces."
     )
@@ -459,7 +459,34 @@ def main() -> None:
         default=None,
         help="Network geometry group for modified scenarios. Defaults to the first experiment group.",
     )
+    parser.add_argument("--run-dir", type=Path, default=None, help="Legacy run directory, e.g. runs/revision_20pct.")
+    parser.add_argument("--revision-label", default=None, help="Ratio label, e.g. revise_20pct.")
+    parser.add_argument("--revised-dir", type=Path, default=None, help="Directory containing generated revised networks.")
+    parser.add_argument("--emission-output-dir", type=Path, default=None, help="Directory containing carbon analysis outputs.")
+    parser.add_argument("--output-dir", type=Path, default=None, help="Figure output root.")
     args = parser.parse_args()
+
+    if args.revision_label:
+        REVISED_DIR = ROOT_DIR / "auto_revise" / "output" / args.revision_label
+        EMISSION_OUTPUT_DIR = ROOT_DIR / "carbon_emission_cal" / "output" / args.revision_label
+        OUTPUT_DIR = ROOT_DIR / "figures" / "reconstruction_comparison" / args.revision_label
+
+    run_dir = args.run_dir
+    if run_dir is not None:
+        run_dir = run_dir if run_dir.is_absolute() else ROOT_DIR / run_dir
+        REVISED_DIR = run_dir / "auto_revise_output"
+        EMISSION_OUTPUT_DIR = run_dir / "carbon_emission_output"
+        OUTPUT_DIR = ROOT_DIR / "figures" / "reconstruction_comparison" / run_dir.name
+    if args.revised_dir is not None:
+        REVISED_DIR = args.revised_dir if args.revised_dir.is_absolute() else ROOT_DIR / args.revised_dir
+    if args.emission_output_dir is not None:
+        EMISSION_OUTPUT_DIR = (
+            args.emission_output_dir
+            if args.emission_output_dir.is_absolute()
+            else ROOT_DIR / args.emission_output_dir
+        )
+    if args.output_dir is not None:
+        OUTPUT_DIR = args.output_dir if args.output_dir.is_absolute() else ROOT_DIR / args.output_dir
 
     experiment_groups = parse_experiment_groups(args.experiment_groups)
     city_id = choose_city_from_top_effects(

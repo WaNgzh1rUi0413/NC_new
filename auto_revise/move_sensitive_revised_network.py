@@ -80,9 +80,20 @@ def main() -> None:
         description="Copy revised network CSV files for sensitive cities listed in data/数据_0307.xlsx."
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--source-root", type=Path, default=SOURCE_ROOT)
+    parser.add_argument("--dest-root", type=Path, default=DEST_ROOT)
+    parser.add_argument("--data-path", type=Path, default=DATA_PATH)
     args = parser.parse_args()
 
-    copy_sensitive_results(dry_run=args.dry_run)
+    source_root = args.source_root if args.source_root.is_absolute() else BASE_DIR / args.source_root
+    dest_root = args.dest_root if args.dest_root.is_absolute() else BASE_DIR / args.dest_root
+    data_path = args.data_path if args.data_path.is_absolute() else BASE_DIR / args.data_path
+    copy_sensitive_results(
+        data_path=data_path,
+        source_root=source_root,
+        dest_root=dest_root,
+        dry_run=args.dry_run,
+    )
 
 
 if __name__ == "__main__":

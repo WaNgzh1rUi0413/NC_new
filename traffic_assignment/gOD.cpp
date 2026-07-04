@@ -40,13 +40,18 @@ int main(int argc, char *argv[])
   string inlineStr;
   stringstream stream;
   double node[10];
-  string odDir = "network/traffic_assignment_input/";
+  string odDir;
   if (fileName.find("modified_") != string::npos) {
     odDir = "revised_network/";
     if (!dataGroup.empty()) {
       odDir += dataGroup + "/";
     }
     odDir += "traffic_assignment_input/";
+  } else {
+    string flowGroup = dataGroup.empty() ? "original" : dataGroup;
+    EnsureDir("flow");
+    EnsureDir("flow/" + flowGroup);
+    odDir = "flow/" + flowGroup + "/traffic_assignment_input/";
   }
   if (!EnsureDir(odDir)) {
     cerr << "Cannot create traffic assignment input directory: " << odDir << endl;
@@ -64,7 +69,7 @@ int main(int argc, char *argv[])
     centerResultDir += dataGroup + "/";
   }
   string centerPathRevised = centerResultDir + centerBase + "_kcenter_k10_binary_search_revised.csv";
-  string centerPathPlain = "k_center/results/" + centerBase + "_kcenter_k10_binary_search.csv";
+  string centerPathPlain = "k_center/results/original/" + centerBase + "_kcenter_k10_binary_search.csv";
 
   ifstream nodeFile(centerPathRevised);
   if (!nodeFile.is_open()) {

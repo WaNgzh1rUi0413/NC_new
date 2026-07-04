@@ -104,14 +104,18 @@ static string GetDataDir(const string &fileName) {
   }
   return "network/";
 }
+static string GetFlowRootDir();
 static string GetIntermediateDataDir(const string &fileName) {
-  return GetDataDir(fileName) + "traffic_assignment_input/";
+  if (fileName.find("modified_") != string::npos) {
+    return GetDataDir(fileName) + "traffic_assignment_input/";
+  }
+  return GetFlowRootDir() + "/traffic_assignment_input/";
 }
 static string GetFlowRootDir() {
   if (!DataGroup.empty()) {
     return "flow/" + DataGroup;
   }
-  return "flow";
+  return "flow/original";
 }
 //*********************************************
 int InnerIterNum = 1000;
@@ -906,30 +910,30 @@ void UE_GPMethod(string fileName) // GP path-based method 求解UE交通分配
     }
   }
 
-  std::srand(static_cast<unsigned int>(std::time(nullptr)));
-  ofstream ofile2;
-  string dataDir = GetDataDir(fileName);
-  string dataDirNoSlash = dataDir;
-  if (!dataDirNoSlash.empty() && dataDirNoSlash.back() == '/')
-    dataDirNoSlash.pop_back();
-  EnsureDir(dataDirNoSlash);
-  string filename2 = dataDir + fileName + "_flow.csv";
-  ofile2.open(filename2);
-  // ofile2 <<"R="<< r << endl;
-  ofile2 << "AvePathNum=" << apn << endl;
-  ofile2 << "ConLinkPer=" << high_con_link_per << endl;
-  for (int i = 0; i < m_Link.size(); i++) {
-    double speed = 0;
-    speed = m_Link[i].Length / LinkCost[i];
-    ofile2 << m_Link[i].pInNode->ID + 1 << "," << m_Link[i].pOutNode->ID + 1
-           << "," << m_Link[i].Length << "," << m_Link[i].Capacity << ","
-           << m_Link[i].FreeFlowTravelTime << "," << m_Link[i].MaxSpeed << ","
-           << m_Link[i].Alpha << "," << m_Link[i].Power
-           << ","
-           //<< fixed << setprecision(5)
-           << LinkFlow[i] << "," << LinkCost[i] << "," << speed << endl;
+  if (fileName.find("modified_") != string::npos) {
+    std::srand(static_cast<unsigned int>(std::time(nullptr)));
+    ofstream ofile2;
+    string dataDir = GetDataDir(fileName);
+    string dataDirNoSlash = dataDir;
+    if (!dataDirNoSlash.empty() && dataDirNoSlash.back() == '/')
+      dataDirNoSlash.pop_back();
+    EnsureDir(dataDirNoSlash);
+    string filename2 = dataDir + fileName + "_flow.csv";
+    ofile2.open(filename2);
+    ofile2 << "AvePathNum=" << apn << endl;
+    ofile2 << "ConLinkPer=" << high_con_link_per << endl;
+    for (int i = 0; i < m_Link.size(); i++) {
+      double speed = 0;
+      speed = m_Link[i].Length / LinkCost[i];
+      ofile2 << m_Link[i].pInNode->ID + 1 << "," << m_Link[i].pOutNode->ID + 1
+             << "," << m_Link[i].Length << "," << m_Link[i].Capacity << ","
+             << m_Link[i].FreeFlowTravelTime << "," << m_Link[i].MaxSpeed << ","
+             << m_Link[i].Alpha << "," << m_Link[i].Power
+             << ","
+             << LinkFlow[i] << "," << LinkCost[i] << "," << speed << endl;
+    }
+    ofile2.close();
   }
-  ofile2.close();
 }
 double ObjectiveValue() {
   double obj = 0.0;

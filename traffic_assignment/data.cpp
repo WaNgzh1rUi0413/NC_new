@@ -41,11 +41,21 @@ static bool EnsureDir(const string& path) {
 }
 
 static string ResolveOutputDir(const string& fileName, const string& dataGroup) {
-    string rootDir = "../network/";
     if (fileName.find("modified_") != string::npos) {
-        rootDir = GetRevisedDir(dataGroup);
+        string outputDir = GetRevisedDir(dataGroup) + "traffic_assignment_input/";
+        if (!EnsureDir(outputDir)) {
+            cerr << "Cannot create traffic assignment input directory: " << outputDir << endl;
+            return "";
+        }
+        return outputDir;
     }
-    string outputDir = rootDir + "traffic_assignment_input/";
+
+    string flowGroup = dataGroup.empty() ? "original" : dataGroup;
+    string flowRoot = "../flow/";
+    string groupDir = flowRoot + flowGroup + "/";
+    EnsureDir(flowRoot);
+    EnsureDir(groupDir);
+    string outputDir = groupDir + "traffic_assignment_input/";
     if (!EnsureDir(outputDir)) {
         cerr << "Cannot create traffic assignment input directory: " << outputDir << endl;
         return "";

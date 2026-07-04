@@ -402,7 +402,10 @@ def main() -> None:
 
     for idx, node_file in enumerate(sorted(node_files), 1):
         logger.info(f"处理进度: {idx}/{len(node_files)}")
-        relative_parent = node_file.parent.relative_to(target_dir)
+        if target_dir_name == "network":
+            relative_parent = Path("original")
+        else:
+            relative_parent = node_file.parent.relative_to(target_dir)
         output_dir = OUTPUT_DIR / relative_parent
         figures_dir = FIGURES_DIR / relative_parent
         output_dir.mkdir(parents=True, exist_ok=True)
