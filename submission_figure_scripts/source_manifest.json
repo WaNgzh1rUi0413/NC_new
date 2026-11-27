@@ -1,0 +1,117 @@
+[
+  {
+    "entry": "Figure2a.py",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure2\\plot_figure2a_boxplot_font15.py",
+    "source_sha256": "35bf80153ba1b70b982ff9870987551c61bc26cdef385cdc22f7dd8612aa5610"
+  },
+  {
+    "entry": "Figure2b.py",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure2\\plot_figure2b_radar_2x2.py",
+    "source_sha256": "1c1243bb186b6dbb37fd2c7182dcb41b14099923331a7e8d7d944965507221b9"
+  },
+  {
+    "entry": "Figure2c.py",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure2\\plot_figure2c_topology_emission_mapping_palette.py",
+    "source_sha256": "f3760d1fb69550fcebf017b92021c7a5e2b734ac17e06d8dc815b82fd6a30092"
+  },
+  {
+    "entry": "Figure3a.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers_new\\shap_response_bubble_2d.py",
+    "source_sha256": "7dbce8c5a2c1199f919207246336365597bda08b2bca8a9c6ba7277a62391580"
+  },
+  {
+    "entry": "Figure3b.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers_new\\shap_reference_style.py",
+    "source_sha256": "7164c528e57261f3defd6fea9f03d117a68d9b1b39e163c28fcef98bdf88934e"
+  },
+  {
+    "entry": "Figure3c.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers_new\\global_shap_driver_maps.py",
+    "source_sha256": "3ecabef3ef743394885ad34eb005edcc5f0e13bf31cee65d5ea8d326892e56a3"
+  },
+  {
+    "entry": "Figure3d.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers_new\\shap_demand_transition.py",
+    "source_sha256": "6995eaca84464616206ff2c19e8f4940b670f7e57bb706cacfe45ae40b393de3"
+  },
+  {
+    "entry": "Figure4a.R",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure4\\3d_plot_nc.R",
+    "source_sha256": "527efb4488ebe669711deca4bd67009dc6957481c3dc1293d00b910ff72d6fc6"
+  },
+  {
+    "entry": "Figure4b.py",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure4\\plot_figure2_c2_world_map.py",
+    "source_sha256": "b0b76f401ceae782ce12a2e45bb6ce66b1252944269c71c63a04a3a297350e80"
+  },
+  {
+    "entry": "Figure4c.R",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers\\violin_plot_1x10.R",
+    "source_sha256": "b2b4c4e13aae60ef6f76432fc81cc1d171476f5077cb0212211297cd9035bec6"
+  },
+  {
+    "entry": "Figure5a.py",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure5\\Figure5a_01_city_heatmaps.py",
+    "source_sha256": "d0ad0185bceccafb6b96d9bbd2fc50a2ccbbaa7f4dd5ce7dd2fdd83a96c7cff9"
+  },
+  {
+    "entry": "Figure5b_01_prepare_data.R",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure5\\Figure5a_02_prepare_strategy_data.R",
+    "source_sha256": "a733eed79a3d5d60a21d9be25bab9f06f11a07471c9b814184180e72017f19cf"
+  },
+  {
+    "entry": "Figure5b_02_share_and_city_matrix.R",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure5\\Figure5a_04_strategy_share_and_city_matrix.R",
+    "source_sha256": "35c84fe1846e6d1df0ce5bbb95b696599dadcb13160701144f6fbc7ef1cb2d50"
+  },
+  {
+    "entry": "Figure5b_03_global_maps.R",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure5\\Figure5a_03_global_strategy_maps.R",
+    "source_sha256": "41078195cae9dcc83cdb64ea7a87e3265c6fbe5157775d2a88a6c395284584ef"
+  },
+  {
+    "entry": "Figure5c.R",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure5\\Figure5b_emission_reduction_violin.R",
+    "source_sha256": "f7934c31a48426526a82f1bccb0d4c5beda1346c3a38af298298e1af4dc21bfa"
+  },
+  {
+    "entry": "Figure6a.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers_new\\draw_continent_kind_sankey.py",
+    "source_sha256": "9ccf580c4e95ccf19c19fb4fdaf35f1c6ed0e93a99ca099d801457d90e773414"
+  },
+  {
+    "entry": "figure6_engine.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers_new\\figure6_global_north_south.py",
+    "source_sha256": "bc3646cc838abb2dfde7d9f89243c6d95220bd9088615ec5b75f4666f7ae9fe4"
+  },
+  {
+    "entry": "Figure5a_heatmap_engine.py",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure5\\Figure5a_01_heatmap_engine.py",
+    "source_sha256": "a65e5b0d01558aebfe1b553c9dec98544911f068b83927f2743c79390178dbae"
+  },
+  {
+    "entry": "Figure5a_city_selection.py",
+    "source": "E:\\PycharmProjects\\NC_new\\tmp\\figure_source_audit\\supplemental_sources\\figure5\\Figure5a_01_city_selection.py",
+    "source_sha256": "0ade60bed87aed46e22019908cd5193363d7568fcda946fa40c285e9922eee92"
+  },
+  {
+    "entry": "style.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers_new\\style.py",
+    "source_sha256": "a6632da1fd17da1bd7800c5a57147250500884d8a20b6836550c6d7ffa7d28cd"
+  },
+  {
+    "entry": "shap_interaction_utils.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers\\shap_interaction_utils.py",
+    "source_sha256": "34f4e5dcddaf1cbce866d53f109dafb1a96459cb974f1e16015131ce031ddbff"
+  },
+  {
+    "entry": "global_city_maps.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers\\global_city_maps.py",
+    "source_sha256": "e8f729c1ce3b16ed6e8af0bcc02a1544868a54f68d1d871c8cddc704787951e9"
+  },
+  {
+    "entry": "topology_emission_manifold_fidelity.py",
+    "source": "E:\\PycharmProjects\\NC_new\\visualizers\\topology_emission_manifold_fidelity.py",
+    "source_sha256": "9f7f4cc1907bb3d910418868c81636bc7d7c16e7a3e7ec534c504f209ad2fa89"
+  }
+]

@@ -23,24 +23,32 @@ find_script_dir <- function() {
 script_dir <- find_script_dir()
 project_root <- if (basename(script_dir) == "visualizers") dirname(script_dir) else script_dir
 
+revision_label_env <- trimws(Sys.getenv("RECONSTRUCTION_REVISION_LABEL", ""))
 ratio_env <- trimws(Sys.getenv("RECONSTRUCTION_RATIO", ""))
 ratio_label <- ""
-if (ratio_env != "") {
+if (revision_label_env != "") {
+  ratio_label <- revision_label_env
+} else if (ratio_env != "") {
   ratio_num <- suppressWarnings(as.numeric(ratio_env))
-  if (!is.na(ratio_num) && ratio_num <= 1) ratio_num <- ratio_num * 100
-  ratio_label <- paste0("revise_", format(ratio_num, trim = TRUE, scientific = FALSE), "pct")
+  if (is.na(ratio_num)) {
+    ratio_label <- ratio_env
+  } else {
+    if (ratio_num <= 1) ratio_num <- ratio_num * 100
+    ratio_text <- gsub("\\.", "_", format(ratio_num, trim = TRUE, scientific = FALSE))
+    ratio_label <- paste0("revise_", ratio_text, "pct")
+  }
 }
+if (ratio_label == "") ratio_label <- "revise_10pct"
 
 input_dir_env <- trimws(Sys.getenv("RECONSTRUCTION_INPUT_DIR", ""))
 if (input_dir_env != "") {
   input_dir <- input_dir_env
-} else if (ratio_label != "") {
-  input_dir <- file.path(project_root, "carbon_emission_cal", "output", ratio_label)
 } else {
-  input_dir <- file.path(project_root, "carbon_emission_cal", "output")
+  input_dir <- file.path(project_root, "carbon_emission_cal", "output", ratio_label)
 }
+original_dir <- file.path(project_root, "carbon_emission_cal", "output", "original")
 
-out_dir <- file.path(project_root, "figures")
+out_dir <- Sys.getenv("NC_SI_OUTPUT_DIR", file.path(project_root, "figures"))
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # --- experiment groups (neighbor_seed_*) ---
@@ -89,7 +97,7 @@ read_normalized <- function(path, treat, group) {
 }
 
 # --- original baseline ---
-original_path <- file.path(input_dir, "analysis_original.xlsx")
+original_path <- file.path(original_dir, "analysis_original.xlsx")
 if (!file.exists(original_path)) stop("Missing: ", original_path)
 original_df <- read_normalized(original_path, "original", "original") %>%
   pivot_longer(all_of(normalized_cols), names_to = "OD_col", values_to = "orig_value") %>%
@@ -97,13 +105,16 @@ original_df <- read_normalized(original_path, "original", "original") %>%
   select(City, OD, orig_value)
 
 # --- modified (mean over experiment groups per City x treat x OD) ---
+modified_analysis_path <- function(group, treat) {
+  file.path(input_dir, group, paste0("analysis_", treat, ".xlsx"))
+}
+
 modified_list <- list()
 for (group in experiment_groups) {
   for (treat in treats) {
-    path <- file.path(input_dir, group, paste0("analysis_", treat, ".xlsx"))
+    path <- modified_analysis_path(group, treat)
     if (!file.exists(path)) {
-      warning("Missing, skipped: ", path)
-      next
+      stop("Missing: ", path)
     }
     modified_list[[length(modified_list) + 1]] <- read_normalized(path, treat, group)
   }
@@ -267,23 +278,24 @@ p <- ggplot(plotdata, aes(x = x_pos, y = reduction)) +
     labels = function(x) sprintf("%.0f%%", x * 100),
     expand = expansion(mult = c(0, 0.04))
   ) +
-  labs(x = NULL, y = "Carbon emission reduction") +
+  labs(x = NULL, y = "Normalized emission reduction") +
   base_theme +
   theme(
     legend.position = "top",
-    legend.box.margin = margin(t = 36, r = 0, b = -28, l = 0),
+    legend.box.margin = margin(t = 4, r = 8, b = 8, l = 8),
+    legend.box.just = "center",
     legend.title = element_blank(),
     legend.text = element_text(size = 21, color = "black", face = "plain"),
     axis.text.x = element_text(size = 15.6, color = "black", face = "plain"),
     axis.text.y = element_text(size = 18, color = "black", face = "plain"),
     axis.title.x = element_blank(),
     axis.title.y = element_text(size = 19.2, color = "black", face = "plain", margin = margin(r = 10)),
-    plot.margin = margin(18, 16, 18, 14)
+    plot.margin = margin(20, 24, 18, 20)
   ) +
-  coord_cartesian(ylim = c(y_min, y_plot_max), clip = "on")
+  coord_cartesian(ylim = c(y_min, y_plot_max), clip = "off")
 
 experiment_label <- if (length(experiment_groups) == 1) experiment_groups[[1]] else "neighbor_seed_summary"
 if (ratio_label != "") experiment_label <- paste(experiment_label, ratio_label, sep = "_")
 out_file <- file.path(out_dir, paste0("carbon_reduction_violin_1x10_", experiment_label, ".svg"))
-ggsave(out_file, plot = p, device = "svg", width = 18, height = 5.8, dpi = 300, bg = "transparent")
+ggsave(out_file, plot = p, device = "svg", width = 18, height = 6.8, dpi = 300, bg = "white")
 cat("Saved:", out_file, "\n")

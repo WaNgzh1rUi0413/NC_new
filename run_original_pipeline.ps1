@@ -1,19 +1,24 @@
 param(
     [int]$MaxWorkers = 8,
+    [string]$CityIds = "",
     [ValidateRange(1, 3)]
-    [int]$StartStage = 1,
-    [switch]$KeepExistingOriginal
+    [int]$StartStage = 1
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $repoRoot
 
+$pythonExe = Join-Path $repoRoot "venv\Scripts\python.exe"
+if (-not (Test-Path $pythonExe)) {
+    $pythonExe = "python"
+}
 $originalFlowDir = Join-Path $repoRoot "flow\original"
 $originalCarbonDir = Join-Path $repoRoot "carbon_emission_cal\output\original"
 $originalKCenterDir = Join-Path $repoRoot "k_center\results\original"
 $logDir = Join-Path $repoRoot "logs\original"
 $completionMarker = Join-Path $logDir "completed.txt"
+$cityScope = if ($CityIds) { $CityIds } else { "all" }
 
 function Write-Stage {
     param([string]$Message)
@@ -22,31 +27,15 @@ function Write-Stage {
 
 function Assert-LastExitCode {
     param([string]$Stage)
-    if ($LASTEXITCODE -ne 0) {
+    if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {
         throw "$Stage failed with exit code $LASTEXITCODE"
     }
 }
 
-function Copy-MatchingChildrenFresh {
-    param(
-        [string]$SourceRoot,
-        [string]$DestinationRoot,
-        [string[]]$DirectoryFilters,
-        [string[]]$FileFilters = @()
-    )
-    if (Test-Path $DestinationRoot) {
-        Remove-Item -LiteralPath $DestinationRoot -Recurse -Force
-    }
-    New-Item -ItemType Directory -Force -Path $DestinationRoot | Out-Null
-    foreach ($filter in $DirectoryFilters) {
-        foreach ($child in Get-ChildItem -Path $SourceRoot -Directory -Filter $filter -ErrorAction SilentlyContinue) {
-            Copy-Item -LiteralPath $child.FullName -Destination (Join-Path $DestinationRoot $child.Name) -Recurse -Force
-        }
-    }
-    foreach ($filter in $FileFilters) {
-        foreach ($child in Get-ChildItem -Path $SourceRoot -File -Filter $filter -ErrorAction SilentlyContinue) {
-            Copy-Item -LiteralPath $child.FullName -Destination (Join-Path $DestinationRoot $child.Name) -Force
-        }
+function Remove-PathFresh {
+    param([string]$Path)
+    if (Test-Path $Path) {
+        Remove-Item -LiteralPath $Path -Recurse -Force
     }
 }
 
@@ -55,58 +44,51 @@ if (Test-Path $completionMarker) {
     Remove-Item -LiteralPath $completionMarker -Force
 }
 
-if (-not $KeepExistingOriginal -and $StartStage -le 1) {
-    foreach ($path in @($originalFlowDir, $originalCarbonDir)) {
-        if (Test-Path $path) {
-            Write-Stage "Clean original output: $path"
-            Remove-Item -LiteralPath $path -Recurse -Force
-        }
-    }
-}
+Write-Stage "Original pipeline city scope: $cityScope"
 
 if ($StartStage -le 1) {
-    $existingOriginalCenters = @(
-        Get-ChildItem -Path $originalKCenterDir -File -Filter "*_kcenter_k10_binary_search.csv" -ErrorAction SilentlyContinue
-    ).Count
-    if ($existingOriginalCenters -ge 140) {
-        Write-Stage "Stage 1/3: original K-center already exists ($existingOriginalCenters files), skip"
+    Write-Stage "Stage 1/3: overwrite original K-center into k_center\results\original"
+    New-Item -ItemType Directory -Force -Path $originalKCenterDir | Out-Null
+    $kcenterArgs = @(
+        "-u", "k_center\main.py",
+        "--mode", "original",
+        "--skip-figures"
+    )
+    if ($CityIds) {
+        $kcenterArgs += @("--city-ids", $CityIds)
     } else {
-        Write-Stage "Stage 1/3: solve original K-center into k_center\\results\\original"
-        & python -u "k_center\main.py" `
-            --mode original `
-            --all-cities `
-            --skip-existing `
-            --skip-figures
-        Assert-LastExitCode "original K-center"
+        $kcenterArgs += "--all-cities"
     }
-
-    if (-not (Test-Path (Join-Path $originalKCenterDir "1_kcenter_k10_binary_search.csv"))) {
-        throw "Original K-center result was not created under: $originalKCenterDir"
-    }
+    & $pythonExe @kcenterArgs
+    Assert-LastExitCode "original K-center"
 }
 
 if ($StartStage -le 2) {
-    Write-Stage "Stage 2/3: run original traffic assignment"
+    Write-Stage "Stage 2/3: overwrite original traffic assignment into flow\original"
+    Remove-PathFresh $originalFlowDir
     foreach ($rootFlow in Get-ChildItem "flow" -Directory -Filter "flow*" -ErrorAction SilentlyContinue) {
         Remove-Item -LiteralPath $rootFlow.FullName -Recurse -Force
     }
-    & "traffic_assignment\ncrun_parallel.ps1" `
-        -Mode network `
-        -OriginalFlowGroup original `
-        -MaxWorkers $MaxWorkers
+    $taArgs = @{
+        Mode = "network"
+        OriginalFlowGroup = "original"
+        MaxWorkers = $MaxWorkers
+    }
+    if ($CityIds) {
+        $taArgs.CityIds = $CityIds
+    }
+    & "traffic_assignment\ncrun_parallel.ps1" @taArgs
     Assert-LastExitCode "original traffic assignment"
 
     if (-not (Test-Path (Join-Path $originalFlowDir "flow10"))) {
-        throw "Original TA flow output was not archived under: $originalFlowDir"
+        throw "Original TA flow output was not created under: $originalFlowDir"
     }
 }
 
 if ($StartStage -le 3) {
-    Write-Stage "Stage 3/3: calculate original carbon emissions"
-    if (-not $KeepExistingOriginal -and (Test-Path $originalCarbonDir)) {
-        Remove-Item -LiteralPath $originalCarbonDir -Recurse -Force
-    }
-    & python -u "carbon_emission_cal\pipeline.py" `
+    Write-Stage "Stage 3/3: overwrite original carbon emissions"
+    Remove-PathFresh $originalCarbonDir
+    & $pythonExe -u "carbon_emission_cal\pipeline.py" `
         --flow-root $originalFlowDir `
         --output-root $originalCarbonDir `
         --suffix original

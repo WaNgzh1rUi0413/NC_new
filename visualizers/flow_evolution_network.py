@@ -15,7 +15,8 @@ plt.rcParams["axes.unicode_minus"] = False
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_FILE = next((PROJECT_ROOT / "data").glob("*0307.xlsx"))
-EMISSION_ANALYSIS_FILE = PROJECT_ROOT / "carbon_emission_cal" / "output" / "analysis_original.xlsx"
+ORIGINAL_FLOW_DIR = PROJECT_ROOT / "flow" / "original"
+EMISSION_ANALYSIS_FILE = PROJECT_ROOT / "carbon_emission_cal" / "output" / "original" / "analysis_original.xlsx"
 OUTPUT_DIR = PROJECT_ROOT / "figures"
 
 # City selection:
@@ -78,7 +79,7 @@ def has_required_files(city_id: int) -> bool:
     if not node_file.exists():
         return False
     return all(
-        (PROJECT_ROOT / "flow" / f"flow{od}" / f"{city_id}-original_flow.csv").exists()
+        (ORIGINAL_FLOW_DIR / f"flow{od}" / f"{city_id}-original_flow.csv").exists()
         for od in OD_LEVELS
     )
 
@@ -169,7 +170,7 @@ def read_nodes(city_id: int) -> pd.DataFrame:
 
 
 def read_flow(city_id: int, od: int) -> pd.DataFrame:
-    path = PROJECT_ROOT / "flow" / f"flow{od}" / f"{city_id}-original_flow.csv"
+    path = ORIGINAL_FLOW_DIR / f"flow{od}" / f"{city_id}-original_flow.csv"
     df = pd.read_csv(path, skiprows=2, header=None)
     if df.shape[1] < 9:
         raise ValueError(f"Unexpected flow file format: {path}")

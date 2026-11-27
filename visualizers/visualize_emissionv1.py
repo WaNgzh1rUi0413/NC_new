@@ -25,9 +25,9 @@ Z_EXAGGERATION_RATIO = 0.42
 COLOR_CLIP_QUANTILE = 0.995
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-NODE_FILE_PATH = ROOT_DIR / "network" / f"{CITY_ID}-originalnew_node.csv"
-LINK_FILE_PATH = ROOT_DIR / "network" / f"{CITY_ID}-originalnew_link.csv"
-FLOW_FILE_PATH = ROOT_DIR / "carbon_emission_cal" / "output" / "flow10" / "updated" / f"updated_{CITY_ID}-original_flow.csv"
+NODE_FILE_PATH = ROOT_DIR / "flow" / "original" / "traffic_assignment_input" / f"{CITY_ID}-originalnew_node.csv"
+LINK_FILE_PATH = ROOT_DIR / "flow" / "original" / "traffic_assignment_input" / f"{CITY_ID}-originalnew_link.csv"
+FLOW_FILE_PATH = ROOT_DIR / "carbon_emission_cal" / "output" / "original" / "flow10" / "updated" / f"updated_{CITY_ID}-original_flow.csv"
 OUTPUT_PATH = ROOT_DIR / "figures" / f"emission_3d_surface_city{CITY_ID}.png"
 
 

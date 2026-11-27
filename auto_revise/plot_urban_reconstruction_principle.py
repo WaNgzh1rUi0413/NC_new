@@ -292,7 +292,7 @@ def main() -> None:
 
     scenarios = {}
     for scenario in ["modified_capacity", "modified_speed_limit", "modified_degree", "modified_density"]:
-        scenario_dir = ROOT_DIR / "auto_revise" / "output" / scenario
+        scenario_dir = ROOT_DIR / "auto_revise" / "output" / "revise_10pct" / "neighbor_seed_01" / scenario
         node_path = scenario_dir / f"{CITY_ID}-{scenario}_node.csv"
         link_path = scenario_dir / f"{CITY_ID}-{scenario}_link.csv"
         nodes = normalize_nodes(read_nodes(node_path), x0, y0)

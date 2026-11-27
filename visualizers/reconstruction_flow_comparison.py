@@ -1,8 +1,11 @@
+# venv\Scripts\python.exe visualizers\reconstruction_flow_comparison.py --revision-label revise_10pct --shared-edges-only
 from __future__ import annotations
 
 import argparse
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -15,7 +18,7 @@ import pandas as pd
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 
-from reconstruction_city_selection import choose_city_from_top_effects
+from reconstruction_city_selection import choose_cities_by_continent_top_effects, choose_city_from_top_effects
 
 
 plt.rcParams["font.family"] = "Arial"
@@ -27,9 +30,12 @@ plt.rcParams["mathtext.it"] = "Arial:italic"
 plt.rcParams["mathtext.bf"] = "Arial:bold"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_PATH = Path(__file__).resolve()
+CITY_META_PATH = next((PROJECT_ROOT / "data").glob("*0307.xlsx"))
 NETWORK_DIR = PROJECT_ROOT / "network"
 REVISED_DIR = PROJECT_ROOT / "auto_revise" / "output"
 FLOW_DIR = PROJECT_ROOT / "flow"
+ORIGINAL_FLOW_DIR = PROJECT_ROOT / "flow" / "original"
 EMISSION_OUTPUT_DIR = PROJECT_ROOT / "carbon_emission_cal" / "output"
 OUTPUT_DIR = PROJECT_ROOT / "figures" / "reconstruction_comparison"
 OUTPUT_GROUP = "neighbor_seed_summary"
@@ -83,6 +89,32 @@ def experiment_label(groups: list[str]) -> str:
     return groups[0] if len(groups) == 1 else "neighbor_seed_summary"
 
 
+def ratio_to_revision_label(value: str | None) -> str | None:
+    if not value:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.startswith("revise_"):
+        return text
+    try:
+        ratio = float(text)
+    except ValueError:
+        return text
+    if ratio <= 1:
+        ratio *= 100.0
+    ratio_text = f"{ratio:g}".replace(".", "_")
+    return f"revise_{ratio_text}pct"
+
+
+def default_revision_label() -> str | None:
+    return (
+        ratio_to_revision_label(os.getenv("RECONSTRUCTION_REVISION_LABEL"))
+        or ratio_to_revision_label(os.getenv("RECONSTRUCTION_RATIO"))
+        or "revise_10pct"
+    )
+
+
 def revised_root(display_group: str | None) -> Path:
     if display_group:
         return REVISED_DIR / display_group
@@ -112,7 +144,7 @@ def read_edge_set(path: Path) -> set[tuple[int, int]]:
 
 def flow_path(city_id: int, scenario: str, od: int, experiment_group: str | None = None) -> Path:
     if scenario == "original":
-        return FLOW_DIR / f"flow{od}" / f"{city_id}-original_flow.csv"
+        return ORIGINAL_FLOW_DIR / f"flow{od}" / f"{city_id}-original_flow.csv"
     if experiment_group:
         return FLOW_DIR / experiment_group / f"flow{od}_{scenario}" / f"{city_id}-{scenario}_flow.csv"
     return FLOW_DIR / f"flow{od}_{scenario}" / f"{city_id}-{scenario}_flow.csv"
@@ -308,10 +340,39 @@ def validate_city(city_id: int, experiment_groups: list[str], display_group: str
             if scenario == "original":
                 required.append(flow_path(city_id, scenario, od))
             else:
-                required.extend(flow_path(city_id, scenario, od, group) for group in experiment_groups)
+                for group in experiment_groups:
+                    path = flow_path(city_id, scenario, od, group)
+                    required.append(path)
     missing = sorted({path for path in required if not path.exists()})
     if missing:
         raise FileNotFoundError("Missing required files:\n" + "\n".join(str(path) for path in missing))
+
+
+def rerun_for_selected_cities(args: argparse.Namespace, revision_label: str | None, city_ids: list[int]) -> None:
+    base_cmd = [sys.executable, str(SCRIPT_PATH)]
+    if revision_label:
+        base_cmd += ["--revision-label", revision_label]
+    if args.output_group:
+        base_cmd += ["--output-group", args.output_group]
+    if args.experiment_groups:
+        base_cmd += ["--experiment-groups", args.experiment_groups]
+    if args.display_group:
+        base_cmd += ["--display-group", args.display_group]
+    if args.run_dir is not None:
+        base_cmd += ["--run-dir", str(args.run_dir)]
+    if args.revised_dir is not None:
+        base_cmd += ["--revised-dir", str(args.revised_dir)]
+    if args.flow_dir is not None:
+        base_cmd += ["--flow-dir", str(args.flow_dir)]
+    if args.emission_output_dir is not None:
+        base_cmd += ["--emission-output-dir", str(args.emission_output_dir)]
+    if args.output_dir is not None:
+        base_cmd += ["--output-dir", str(args.output_dir)]
+    if args.shared_edges_only:
+        base_cmd += ["--shared-edges-only"]
+
+    for city_id in city_ids:
+        subprocess.run(base_cmd + ["--city-id", str(city_id)], check=True)
 
 
 def main() -> None:
@@ -319,7 +380,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Plot 3x5 original and reconstructed traffic-assignment V/C ratio panels."
     )
-    parser.add_argument("--city-id", type=int, default=None, help="City number. If omitted, choose from top-5 effects.")
+    parser.add_argument(
+        "--city-id",
+        type=int,
+        default=None,
+        help="City number. If omitted, choose one top-effect city per continent.",
+    )
     parser.add_argument(
         "--output-group",
         default=None,
@@ -336,18 +402,28 @@ def main() -> None:
         help="Network geometry group for modified scenarios. Defaults to the first experiment group.",
     )
     parser.add_argument("--run-dir", type=Path, default=None, help="Legacy run directory, e.g. runs/revision_20pct.")
-    parser.add_argument("--revision-label", default=None, help="Ratio label, e.g. revise_20pct.")
+    parser.add_argument(
+        "--revision-label",
+        default=None,
+        help="Ratio label, e.g. revise_20pct. Defaults to RECONSTRUCTION_REVISION_LABEL or RECONSTRUCTION_RATIO.",
+    )
     parser.add_argument("--revised-dir", type=Path, default=None, help="Directory containing generated revised networks.")
     parser.add_argument("--flow-dir", type=Path, default=None, help="Directory containing flow outputs.")
     parser.add_argument("--emission-output-dir", type=Path, default=None, help="Directory containing carbon analysis outputs.")
     parser.add_argument("--output-dir", type=Path, default=None, help="Figure output root.")
+    parser.add_argument(
+        "--shared-edges-only",
+        action="store_true",
+        help="For diff maps, exclude newly added edges and compare only roads present in the original network.",
+    )
     args = parser.parse_args()
 
-    if args.revision_label:
-        REVISED_DIR = PROJECT_ROOT / "auto_revise" / "output" / args.revision_label
-        FLOW_DIR = PROJECT_ROOT / "flow" / args.revision_label
-        EMISSION_OUTPUT_DIR = PROJECT_ROOT / "carbon_emission_cal" / "output" / args.revision_label
-        OUTPUT_DIR = PROJECT_ROOT / "figures" / "reconstruction_comparison" / args.revision_label
+    revision_label = args.revision_label or default_revision_label()
+    if revision_label:
+        REVISED_DIR = PROJECT_ROOT / "auto_revise" / "output" / revision_label
+        FLOW_DIR = PROJECT_ROOT / "flow" / revision_label
+        EMISSION_OUTPUT_DIR = PROJECT_ROOT / "carbon_emission_cal" / "output" / revision_label
+        OUTPUT_DIR = PROJECT_ROOT / "figures" / "reconstruction_comparison" / revision_label
 
     run_dir = args.run_dir
     if run_dir is not None:
@@ -370,6 +446,16 @@ def main() -> None:
         OUTPUT_DIR = args.output_dir if args.output_dir.is_absolute() else PROJECT_ROOT / args.output_dir
 
     experiment_groups = parse_experiment_groups(args.experiment_groups)
+    if args.city_id is None:
+        city_ids = choose_cities_by_continent_top_effects(
+            EMISSION_OUTPUT_DIR,
+            experiment_groups,
+            [scenario for scenario, _ in SCENARIOS],
+            CITY_META_PATH,
+        )
+        rerun_for_selected_cities(args, revision_label, city_ids)
+        return
+
     city_id = choose_city_from_top_effects(
         args.city_id,
         EMISSION_OUTPUT_DIR,
@@ -512,6 +598,7 @@ def main() -> None:
     # --- V/C diff maps: mod - orig (positive red = increase, negative blue = decrease) ---
     from matplotlib import cm
     modified_scenarios = [(s, l) for s, l in SCENARIOS if s != "original"]
+    diff_name_suffix = "_shared_edges" if args.shared_edges_only else ""
 
     def build_diff_segments(od: int, scenario: str):
         nodes_mod, flow_mod = panel_data[(od, scenario)]
@@ -529,6 +616,8 @@ def main() -> None:
             k = (min(s, d), max(s, d))
             mod_vc = float(getattr(r, METRIC))
             is_shared = k in orig_vc
+            if args.shared_edges_only and not is_shared:
+                continue
             diff = mod_vc - orig_vc.get(k, 0.0)
             segs.append([(coord[s]["x"], coord[s]["y"]), (coord[d]["x"], coord[d]["y"])])
             vals.append(diff)
@@ -593,8 +682,8 @@ def main() -> None:
         cbar3.set_label(r"$V/C_\mathrm{modified} - V/C_\mathrm{original}$", fontsize=fs(10))
         cbar3.ax.tick_params(labelsize=fs(8))
     fig3.subplots_adjust(left=0.06, right=0.89, bottom=0.070, top=0.95, wspace=0.040, hspace=0.260)
-    out_png_d = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_flow_diff_city{city_id}.png"
-    out_svg_d = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_flow_diff_city{city_id}.svg"
+    out_png_d = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_flow_diff_city{city_id}{diff_name_suffix}.png"
+    out_svg_d = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_flow_diff_city{city_id}{diff_name_suffix}.svg"
     fig3.savefig(out_png_d, bbox_inches="tight", transparent=True)
     fig3.savefig(out_svg_d, bbox_inches="tight", transparent=True)
     plt.close(fig3)
@@ -627,8 +716,8 @@ def main() -> None:
         cbar4.set_label(r"$V/C_\mathrm{modified} - V/C_\mathrm{original}$", fontsize=fs(10))
         cbar4.ax.tick_params(labelsize=fs(8))
     fig4.subplots_adjust(left=0.06, right=0.89, bottom=0.10, top=0.90, wspace=0.040)
-    out_png_d10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_flow_diff_city{city_id}_10OD.png"
-    out_svg_d10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_flow_diff_city{city_id}_10OD.svg"
+    out_png_d10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_flow_diff_city{city_id}_10OD{diff_name_suffix}.png"
+    out_svg_d10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_flow_diff_city{city_id}_10OD{diff_name_suffix}.svg"
     fig4.savefig(out_png_d10, bbox_inches="tight", transparent=True)
     fig4.savefig(out_svg_d10, bbox_inches="tight", transparent=True)
     plt.close(fig4)

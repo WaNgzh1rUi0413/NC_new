@@ -19,7 +19,7 @@ plt.rcParams["axes.unicode_minus"] = False
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_FILE = next((PROJECT_ROOT / "data").glob("*0307.xlsx"))
-EMISSION_ANALYSIS_FILE = PROJECT_ROOT / "carbon_emission_cal" / "output" / "analysis_original.xlsx"
+EMISSION_ANALYSIS_FILE = PROJECT_ROOT / "carbon_emission_cal" / "output" / "original" / "analysis_original.xlsx"
 OUTPUT_DIR = PROJECT_ROOT / "figures" / "selected_city_comparison"
 
 TOP4_METRICS = [

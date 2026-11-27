@@ -5,6 +5,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import os
+from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -123,14 +124,16 @@ def plot_surface(ax, bundle, pair: tuple[str, str]) -> None:
 
 def main() -> None:
     global MODEL_TYPE
-    output_dir = ensure_output_dir()
+    output_dir = Path(os.environ["NC_SI_OUTPUT_DIR"]) if "NC_SI_OUTPUT_DIR" in os.environ else ensure_output_dir()
+    output_dir.mkdir(parents=True, exist_ok=True)
     bundle = load_model_bundle(MODEL_TYPE, OD_KIND, MAX_MODELS)
     MODEL_TYPE = bundle["model_type"]
     interactions = shap_interaction_values(bundle)
     matrix = global_interaction_matrix(interactions)
     pairs = choose_surface_pairs(matrix)
 
-    fig, axes = plt.subplots(2, 3, figsize=(15.8, 8.0), dpi=180, constrained_layout=True)
+    fig, axes = plt.subplots(2, 3, figsize=(17.2, 8.0), dpi=180, constrained_layout=False)
+    fig.subplots_adjust(left=0.055, right=0.975, bottom=0.09, top=0.97, wspace=0.62, hspace=0.38)
     for ax, pair in zip(axes.ravel(), pairs):
         plot_surface(ax, bundle, pair)
     for ax in axes.ravel()[len(pairs):]:

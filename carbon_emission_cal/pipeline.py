@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -21,6 +22,8 @@ HEADER = [
     "通行时间s",
     "通行速度m/s",
 ]
+REFERENCE_EXPERIMENT_GROUP = "neighbor_seed_01"
+REUSABLE_ATTRIBUTE_SCENARIOS = {"modified_capacity", "modified_speed_limit"}
 
 
 def get_repo_root() -> Path:
@@ -234,6 +237,49 @@ def analyze_groups(
     return output_files
 
 
+def copy_reusable_attribute_outputs(
+    output_root: Path,
+    flow_root: Path,
+    suffix_filter: Optional[str] = None,
+) -> None:
+    if suffix_filter and suffix_filter not in REUSABLE_ATTRIBUTE_SCENARIOS:
+        return
+    requested = {suffix_filter} if suffix_filter else REUSABLE_ATTRIBUTE_SCENARIOS
+    reference_output = output_root / REFERENCE_EXPERIMENT_GROUP
+    target_groups = {
+        path.name
+        for path in flow_root.glob("neighbor_seed_*")
+        if path.is_dir() and path.name != REFERENCE_EXPERIMENT_GROUP
+    }
+    target_groups.update(
+        path.name
+        for path in output_root.glob("neighbor_seed_*")
+        if path.is_dir() and path.name != REFERENCE_EXPERIMENT_GROUP
+    )
+
+    if not target_groups:
+        return
+
+    for scenario in requested:
+        source_analysis = reference_output / f"analysis_{scenario}.xlsx"
+        if not source_analysis.exists():
+            raise FileNotFoundError(f"Missing static reference carbon analysis: {source_analysis}")
+
+        source_flow_dirs = sorted(reference_output.glob(f"flow*_{scenario}"))
+        if not source_flow_dirs:
+            raise FileNotFoundError(f"Missing static reference carbon flow directories: {reference_output / ('flow*_' + scenario)}")
+
+        for group in sorted(target_groups):
+            target_output = output_root / group
+            target_output.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_analysis, target_output / source_analysis.name)
+            for source_dir in source_flow_dirs:
+                target_dir = target_output / source_dir.name
+                if target_dir.exists():
+                    shutil.rmtree(target_dir)
+                shutil.copytree(source_dir, target_dir)
+
+
 def run_pipeline(flow_root: Path, output_root: Path, suffix_filter: Optional[str] = None) -> None:
     groups = discover_flow_dirs(flow_root)
     if suffix_filter:
@@ -248,6 +294,7 @@ def run_pipeline(flow_root: Path, output_root: Path, suffix_filter: Optional[str
             normalize_emissions(updated_dir)
 
     analyze_groups(output_root, groups, flow_root)
+    copy_reusable_attribute_outputs(output_root, flow_root, suffix_filter)
 
 
 def main() -> None:

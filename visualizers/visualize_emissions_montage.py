@@ -22,7 +22,8 @@ plt.rcParams["axes.unicode_minus"] = False
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DATA_FILE_PATH = next((ROOT_DIR / "data").glob("*0307.xlsx"))
 NETWORK_DIR = ROOT_DIR / "network"
-EMISSION_OUTPUT_DIR = ROOT_DIR / "carbon_emission_cal" / "output"
+EMISSION_OUTPUT_DIR = ROOT_DIR / "carbon_emission_cal" / "output" / "original"
+TRAFFIC_ASSIGNMENT_INPUT_DIR = ROOT_DIR / "flow" / "original" / "traffic_assignment_input"
 OUTPUT_DIR = ROOT_DIR / "figures" / "emission_visualization"
 
 # Match visualizers/flow_evolution_network.py for side-by-side comparison.
@@ -54,6 +55,15 @@ VIEW_AZIM = 128
 # The road-level emissions still determine the spatial shape.
 SCALE_TO_CITY_NORMALIZED_EMISSIONS = True
 COLORBAR_MAX_OD = 10
+
+
+def env_int_list(name: str, default: list[int]) -> list[int]:
+    value = __import__("os").environ.get(name, "").strip()
+    return [int(item.strip()) for item in value.split(",") if item.strip()] if value else default
+
+
+def output_stem() -> str:
+    return __import__("os").environ.get("NC_MONTAGE_OUTPUT_STEM", "emission_visualization_montage").strip()
 
 
 def fs(size: float) -> float:
@@ -92,8 +102,8 @@ def format_kind_label(city_row: pd.DataFrame) -> str:
 
 
 def has_required_files(city_id: int) -> bool:
-    node_file = NETWORK_DIR / f"{city_id}-originalnew_node.csv"
-    link_file = NETWORK_DIR / f"{city_id}-originalnew_link.csv"
+    node_file = TRAFFIC_ASSIGNMENT_INPUT_DIR / f"{city_id}-originalnew_node.csv"
+    link_file = TRAFFIC_ASSIGNMENT_INPUT_DIR / f"{city_id}-originalnew_link.csv"
     if not node_file.exists() or not link_file.exists():
         return False
     return all(
@@ -349,8 +359,8 @@ def build_surface_data(
 
 
 def load_panel(city_id: int, od: int, normalized_lookup: dict[tuple[int, int], float]) -> dict[str, object] | None:
-    node_file = NETWORK_DIR / f"{city_id}-originalnew_node.csv"
-    link_file = NETWORK_DIR / f"{city_id}-originalnew_link.csv"
+    node_file = TRAFFIC_ASSIGNMENT_INPUT_DIR / f"{city_id}-originalnew_node.csv"
+    link_file = TRAFFIC_ASSIGNMENT_INPUT_DIR / f"{city_id}-originalnew_link.csv"
     flow_file = EMISSION_OUTPUT_DIR / f"flow{od}" / "updated" / f"updated_{city_id}-original_flow.csv"
     if not node_file.exists() or not link_file.exists() or not flow_file.exists():
         return None
@@ -394,6 +404,9 @@ def style_3d_axes(ax, x_mesh: np.ndarray, y_mesh: np.ndarray, z_mesh: np.ndarray
 
 
 def main() -> None:
+    global MANUAL_CITY_IDS, OD_LEVELS
+    MANUAL_CITY_IDS = env_int_list("NC_MONTAGE_CITY_IDS", MANUAL_CITY_IDS)
+    OD_LEVELS = env_int_list("NC_MONTAGE_OD_LEVELS", OD_LEVELS)
     meta = load_city_meta()
     city_ids = select_city_ids(meta)
     selected_names = meta[meta["NO"].isin(city_ids)][["NO", "City", "kind"]]
@@ -430,7 +443,11 @@ def main() -> None:
         vmax_display = max(float(np.quantile(all_positive, COLOR_CLIP_QUANTILE)), 1e-9)
     norm = Normalize(vmin=0, vmax=vmax_display)
 
-    fig = plt.figure(figsize=(3.5 * len(OD_LEVELS), 3.0 * len(city_ids)), dpi=180)
+    grid_columns = int(__import__("os").environ.get("NC_MONTAGE_GRID_COLUMNS", "0") or 0)
+    use_city_grid = len(OD_LEVELS) == 1 and grid_columns > 0
+    n_plot_cols = min(grid_columns, len(city_ids)) if use_city_grid else len(OD_LEVELS)
+    n_plot_rows = int(np.ceil(len(city_ids) / n_plot_cols)) if use_city_grid else len(city_ids)
+    fig = plt.figure(figsize=(3.5 * n_plot_cols, 3.0 * n_plot_rows), dpi=180)
     fig.patch.set_alpha(0)
     axes = []
     for row_idx, city_id in enumerate(city_ids):
@@ -440,7 +457,8 @@ def main() -> None:
         cluster_label = format_kind_label(city_row)
 
         for col_idx, od in enumerate(OD_LEVELS):
-            ax = fig.add_subplot(len(city_ids), len(OD_LEVELS), row_idx * len(OD_LEVELS) + col_idx + 1, projection="3d")
+            subplot_index = row_idx + 1 if use_city_grid else row_idx * len(OD_LEVELS) + col_idx + 1
+            ax = fig.add_subplot(n_plot_rows, n_plot_cols, subplot_index, projection="3d")
             row_axes.append(ax)
             data = panel_data.get((city_id, od))
             if data is None:
@@ -469,7 +487,18 @@ def main() -> None:
             plot_road_network_3d(ax, data["graph"], data["plot_nodes"], z_base=xy_span * 0.015)
             style_3d_axes(ax, x_mesh, y_mesh, z_mesh, xy_span)
 
-            if col_idx == 0:
+            if len(OD_LEVELS) == 1:
+                ax.text2D(
+                    0.5,
+                    0.98,
+                    f"{city_name}\n{cluster_label}",
+                    transform=ax.transAxes,
+                    ha="center",
+                    va="top",
+                    fontsize=fs(8.5),
+                    weight="bold",
+                )
+            elif col_idx == 0:
                 ax.text2D(
                     -0.08,
                     0.5,
@@ -484,14 +513,8 @@ def main() -> None:
 
     mappable = cm.ScalarMappable(norm=norm, cmap=cm.Reds)
     mappable.set_array([])
-    cbar = fig.colorbar(
-        mappable,
-        ax=axes,
-        shrink=0.72,
-        pad=0.04,
-        fraction=0.026,
-        aspect=34,
-    )
+    cbar_ax = fig.add_axes([0.915, 0.20, 0.014, 0.60])
+    cbar = fig.colorbar(mappable, cax=cbar_ax, aspect=34)
     cbar_label = (
         "Normalized emissions"
         if SCALE_TO_CITY_NORMALIZED_EMISSIONS
@@ -500,16 +523,20 @@ def main() -> None:
     cbar.set_label(cbar_label, fontsize=fs(11))
     cbar.ax.tick_params(labelsize=fs(9))
 
-    for col_idx, od in enumerate(OD_LEVELS):
-        x = 0.04 + (0.86 - 0.04) * (col_idx + 0.5) / len(OD_LEVELS)
-        fig.text(x, 0.055, f"{od}OD", ha="center", va="top", fontsize=fs(12), weight="bold")
-    fig.subplots_adjust(left=0.04, right=0.86, bottom=0.09, top=0.97, wspace=0.02, hspace=-0.08)
+    if use_city_grid:
+        fig.text(0.47, 0.045, f"{OD_LEVELS[0]}OD", ha="center", va="top", fontsize=fs(12), weight="bold")
+    else:
+        for col_idx, od in enumerate(OD_LEVELS):
+            x = 0.055 + (0.885 - 0.055) * (col_idx + 0.5) / len(OD_LEVELS)
+            fig.text(x, 0.055, f"{od}OD", ha="center", va="top", fontsize=fs(12), weight="bold")
+    fig.subplots_adjust(left=0.055, right=0.885, bottom=0.10, top=0.96, wspace=0.03, hspace=0.02)
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    output_png = OUTPUT_DIR / "emission_visualization_montage.png"
-    output_svg = OUTPUT_DIR / "emission_visualization_montage.svg"
-    fig.savefig(output_png, bbox_inches="tight", transparent=True)
-    fig.savefig(output_svg, bbox_inches="tight", transparent=True)
+    stem = output_stem()
+    output_png = OUTPUT_DIR / f"{stem}.png"
+    output_svg = OUTPUT_DIR / f"{stem}.svg"
+    fig.savefig(output_png, bbox_inches=None, facecolor="white", transparent=False)
+    fig.savefig(output_svg, bbox_inches=None, facecolor="white", transparent=False)
     plt.close(fig)
     print(f"Saved: {output_png}")
     print(f"Saved: {output_svg}")

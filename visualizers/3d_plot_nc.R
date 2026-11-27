@@ -37,7 +37,7 @@ data_path <- normalizePath(
   mustWork = FALSE
 )
 
-out_dir <- file.path(project_root, "figures")
+out_dir <- Sys.getenv("NC_SI_OUTPUT_DIR", file.path(project_root, "figures"))
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 get_cluster_source <- function() {
@@ -83,7 +83,7 @@ class_colors <- if (cluster_source == "features") {
   base_class_colors
 }
 class_legend_labels <- if (cluster_source == "features") {
-  c("Feature cluster 0", "Feature cluster 1")
+  c("Demand-sensitive", "Demand-resilient")
 } else {
   c("Low", "High")
 }
@@ -387,16 +387,17 @@ plot_3d_nc <- function(data, x_var, y_var, x_lab, y_lab, output_name, theta = 15
     points(yz, pch = 16, col = alpha(point_colors, 0.58), cex = 0.78)
   }
 
-  svg(file.path(out_dir, source_output_name(output_name)), width = 6.2, height = 5.6, bg = "transparent", family = "Arial")
+  svg(file.path(out_dir, source_output_name(output_name)), width = 7.4, height = 5.8, bg = "white", family = "Arial")
   par(
-    mar = c(4.2, 4.0, 1.6, 1.4),
-    mgp = c(3.1, 1.0, 0),
-    cex.lab = 1.35,
+    mar = c(5.0, 4.6, 1.8, 7.0),
+    mgp = c(4.25, 1.05, 0),
+    cex.lab = 1.28,
     cex.axis = 1.1,
     font.lab = 1,
     font.axis = 2,
     lend = "square",
-    family = "Arial"
+    family = "Arial",
+    xpd = NA
   )
 
   old_lwd <- par("lwd")
@@ -415,7 +416,7 @@ plot_3d_nc <- function(data, x_var, y_var, x_lab, y_lab, output_name, theta = 15
     bty = "u",
     xlab = x_lab,
     ylab = y_lab,
-    zlab = "Normalized emissions",
+    zlab = "",
     ticktype = "detailed",
     ticklen = 0.04,
     col.panel = "transparent",
@@ -432,16 +433,25 @@ plot_3d_nc <- function(data, x_var, y_var, x_lab, y_lab, output_name, theta = 15
   )
   par(lwd = old_lwd)
 
+  mtext(
+    "Normalized emissions",
+    side = 2,
+    line = 3.65,
+    las = 0,
+    cex = 1.28,
+    family = "Arial"
+  )
+
   legend(
     "topright",
-    inset = c(0.01, 0.01),
+    inset = c(-0.16, 0.02),
     legend = class_legend_labels,
     pch = 21,
     pt.bg = class_colors[c("low", "high")],
     pt.cex = 1.4,
     col = "black",
     bty = "n",
-    cex = 0.8,
+    cex = 1.0,
     text.col = "black"
   )
 
@@ -449,7 +459,7 @@ plot_3d_nc <- function(data, x_var, y_var, x_lab, y_lab, output_name, theta = 15
   size_cex <- scales::rescale(size_values, from = range(z), to = c(1.35, 4.7))
   legend(
     "bottomright",
-    inset = c(0.01, 0.01),
+    inset = c(-0.16, 0.02),
     title = "Normalized emissions",
     legend = formatC(size_values, format = "f", digits = 3),
     pch = 21,
@@ -457,7 +467,7 @@ plot_3d_nc <- function(data, x_var, y_var, x_lab, y_lab, output_name, theta = 15
     pt.cex = size_cex,
     col = alpha("black", 0.82),
     bty = "n",
-    cex = 0.72,
+    cex = 0.88,
     text.col = "black",
     y.intersp = 1.35
   )
@@ -488,6 +498,9 @@ plot_specs <- if (!is.null(plot_specs_override)) {
     )
   )
 }
+
+si_x <- switch(Sys.getenv("NC_SI_FIGURE"), S02 = "Average capacity", S03 = "Density", NULL)
+if (!is.null(si_x)) plot_specs <- Filter(function(spec) spec$x_var == si_x, plot_specs)
 
 for (emission_spec in seq_len(nrow(emission_specs))) {
   nc_data <- build_nc_data(emission_specs$emission_col[emission_spec])

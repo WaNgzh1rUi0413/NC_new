@@ -1,5 +1,7 @@
 # NC_new 项目模块说明
 
+**从这里开始：** [绘图脚本按任务查找](visualizers/README.md) · [投稿图 2–6 入口与缺项](submission_figure_scripts/README.md) · [原始/改造流程及目录约定](docs/workflows.md) · [文件迁移对照与清理范围](docs/organization.md)
+
 > 本文档面向项目维护、复现实验和论文/报告整理，概述当前仓库中各模块的职责、输入输出和典型运行路径。项目主体围绕“城市路网构建、交通分配、碳排放计算、机器学习预测、网络改造与可视化分析”展开。
 
 ## 1. 项目全景
@@ -33,7 +35,7 @@ flowchart LR
 | `train_tools.py` | 训练/评估指标落盘工具。 | 训练与测试 CSV |
 | `pred.py` | 加载已训练模型和 scaler，对各 OD 场景进行预测。 | 控制台预测值 |
 | `feature_importance.py` | 基于 SHAP 的特征重要性分析，主要面向 CatBoost 模型。 | 特征重要性图与统计结果 |
-| `coor.py` | 坐标或数据辅助处理脚本。 | 辅助数据文件 |
+| `visualizers/feature_correlation_heatmap.py` | 原 `coor.py`；按 OD 计算特征关联并绘图。 | `output/correlation_matrix_*.csv` 等 |
 | `test.py` | 实验草稿和辅助分析脚本，包含大量 Pandas、统计与绘图片段。 | 视具体片段而定 |
 
 ## 3. 数据与结果目录
@@ -105,9 +107,7 @@ flowchart LR
 | `topo_metrics_cal.py` | 使用 NetworkX 计算平均度、聚类系数、传递性、密度、平均节点强度、特征路径长度、效率等指标。 |
 | `visualize_output_networks.py` | 批量绘制路网图。 |
 
-示例可视化：
-
-![城市 1 原始路网](visualizations/output_networks/1-network.png)
+需要路网预览时，运行 [visualize_output_networks.py](preprocess_network/visualize_output_networks.py) 生成本地图片。
 
 ## 5. 交通分配模块：`traffic_assignment/`
 
@@ -217,7 +217,7 @@ python feature_importance.py
 
 | 文件 | 说明 |
 |---|---|
-| `revise_network.py` | 主改造脚本，读取原始 `network/` 与 `flow/flow10`，识别拥堵节点/边并生成改造方案。 |
+| `revise_network.py` | 主改造脚本，比例流程用 `flow/original/flow<RankingOd>/` 的流量作为 V/C 排序输入，默认 10OD。 |
 | `realistic_builder.py` | 构造更符合空间约束的新增节点和边。 |
 | `validate_invariants.py` | 校验改造后路网约束，例如节点数、边数、度数等。 |
 | `visualize_network.py` | 绘制改造前后对比图。 |
@@ -227,7 +227,7 @@ python feature_importance.py
 
 | 场景 | 目标 |
 |---|---|
-| `modified_capacity` | 提升拥堵边通行能力。 |
+| `modified_capacity` | 全网各边的容量乘以同一系数。 |
 | `modified_speed_limit` | 提升限速或等效自由流速度。 |
 | `modified_density` | 调整网络密度。 |
 | `modified_degree` | 调整平均度或局部连边结构。 |
@@ -238,9 +238,7 @@ python feature_importance.py
 权重为 `exp(-3 * distance / radius)`。距离越近，连接概率越高。
 
 实验使用 10 组可复现种子，目录名为 `neighbor_seed_01` 到 `neighbor_seed_10`。
-自动改造输出进入 `auto_revise/output/neighbor_seed_XX/<scenario>/`，筛选后同步到
-`revised_network/neighbor_seed_XX/`。K-center revised 模式、交通分配和碳排放
-pipeline 均按相同 seed 子目录继续处理。
+比例流程的最终结果按 `revise_<比例>pct/neighbor_seed_XX/` 分类，不应把阶段工作目录当作最终结果。详见[流程说明](docs/workflows.md)。
 
 ## 9. 聚类与统计分析模块
 
@@ -327,8 +325,6 @@ python VE/Gini_coefficient/calculate_city_flow_gini.py
 
 示例图：
 
-![城市 10 路网](visualizations/output_networks/10-network.png)
-
 ![RMSE 趋势图](output/rmse_lineplot_trend.svg)
 
 ## 13. 备份与历史模块
@@ -367,15 +363,15 @@ sequenceDiagram
 
 1. 检查 `config.json` 中的 `data_path`、`sheet_name`、`features`、`kinds`、`random_states`。
 2. 如需重新生成路网，运行 `preprocess_network/node_gen.py`、`link_gen.py` 和 `topo_metrics_cal.py`。
-3. 运行 `traffic_assignment/ncrun.bat network` 生成交通分配结果。
-4. 运行 `carbon_emission_cal/run_pipeline.py` 汇总碳排放。
+3. 运行 `run_original_pipeline.ps1` 完成原始路网的选址、交通分配与排放计算。
+4. 检查 `flow/original/` 和 `carbon_emission_cal/output/original/`。
 5. 运行 `python train.py --config config.json` 训练模型。
 6. 运行 `feature_importance.py`、`cluster/cluster_all_scenarios.py`、`correlation_with_economy/main.py` 等做后续分析。
-7. 如需评估改造方案，先运行 `auto_revise/revise_network.py`，再对 `revised_network/` 重复交通分配和碳排计算。
+7. 如需评估改造方案，运行 `run_reconstruction_pipeline_by_ratio.ps1`，显式指定 `-ChangeRatio`。
 
 ## 15. 维护建议
 
-- 当前仓库包含大量模型、图片、缓存和虚拟环境文件。若后续要协作或发布，建议新增 `.gitignore`，忽略 `venv/`、`__pycache__/`、`cache/`、大型 `.pkl`、`.exe` 和批量输出目录。
+- 已有 `.gitignore` 排除环境、模型和批量结果。忽略规则不是删除清单，特别是不可直接使用 `git clean -fdx`。
 - 部分 Python 文件中的中文注释在当前环境显示为乱码，建议统一以 UTF-8 保存，避免跨平台阅读困难。
 - 数据和结果目录规模较大，建议把“可复现输入数据”和“派生结果”分开管理，例如保留 `data/`、`network/` 的核心样例，将大批量模型与图表迁移到外部存储或 release artifact。
 - 若要把项目交给新同学复现，推荐先固定一条最小样例链路：1 个城市、1 个 OD 场景、1 个随机种子、1 种模型，验证端到端流程后再批量扩展。

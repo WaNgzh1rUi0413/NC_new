@@ -1,0 +1,91 @@
+{
+  "Figure2a.py": [
+    ["#4E79A7","#7497B8"],
+    ["#F2BE3E","#9E89B5"],
+    ["#E15759","#BD8593"],
+    ["#59AFA8","#729E91"],
+    ["#BFD3EA","#B7D1E6"],
+    ["#F8D978","#D2C2E3"],
+    ["#F2A29F","#EDC2C8"],
+    ["#A6D9D4","#BADBCD"],
+    ["patch.set_alpha(0.86)","patch.set_alpha(1.0)"],
+    ["medianprops={\"color\": PALETTE[model]","medianprops={\"color\": \"#222222\""],
+    ["whiskerprops={\"color\": PALETTE[model]","whiskerprops={\"color\": \"#383838\""],
+    ["capprops={\"color\": PALETTE[model]","capprops={\"color\": \"#383838\""]
+  ],
+  "Figure2b.py": [
+    ["#4E79A7","#5174A4"],
+    ["#F2BE3E","#E3AC3B"],
+    ["#E15759","#D5435B"],
+    ["#59AFA8","#5DAC9F"]
+  ],
+  "Figure2c.py": [
+    ["color=\"#C9C9C9\", alpha=0.72","color=\"#BDDBCF\", alpha=1.0"],
+    ["color=\"#C9C9C9\",\n        alpha=0.72","color=\"#BED4E8\",\n        alpha=1.0"],
+    ["#B2182B","#A296C9"],
+    ["#2166AC","#96B6D7"],
+    ["#4DAF4A","#687AA9"],
+    ["#8FB6D9","#E3AC89"],
+    ["#9DD49A","#89B6A7"],
+    ["#ECA6A6","#D996AB"]
+  ],
+  "Figure3a.py": [
+    ["[WARM_PALE, WARM_LIGHT, WARM_MAIN, WARM_DARK]","[\"#E6D57C\", \"#E4BE4F\", \"#E99E29\", \"#BC5B36\"]"],
+    ["[COOL_PALE, COOL_LIGHT, COOL_BRIGHT, COOL_MAIN, COOL_DARK]","[\"#95C6D4\", \"#70D0DE\", \"#497ECA\", \"#395E98\", \"#2B3362\"]"]
+  ],
+  "Figure3b.py": [
+    ["category_colors = [FEATURE_COLORS[feature] for feature in top_features] + [NEUTRAL_MID]","donut_colors = {\"Average capacity\": \"#CC4049\", \"Average degree\": \"#E78676\",\n                    \"Density\": \"#CB87C2\", \"Average speed limit\": \"#7F6CBD\"}\n    category_colors = [donut_colors[feature] for feature in top_features] + [\"#6C9DCD\"]"],
+    ["color=WARM_MAIN","color=\"#6D9DCE\""],
+    ["color=WARM_PALE","color=\"#E9BFC1\""],
+    ["color=WARM_DARK","color=\"#D98B3E\""],
+    ["[COOL_DARK, COOL_LIGHT, WARM_PALE, WARM_DARK]","[\"#2E3C6D\", \"#6FCED8\", \"#E0D995\", \"#B65F3D\"]"]
+  ],
+  "Figure3c.py": [
+    ["#2F78B7","#4273B2"],
+    ["#F7F7F4","#F4F1EC"],
+    ["#D95F59","#CB4957"]
+  ],
+  "Figure3d.py": [
+    ["    FEATURE_COLORS,\n",""],
+    ["FIGURE_D_OPERATIONAL = \"#2F78B7\"","FEATURE_COLORS = {\"Average capacity\": \"#6A95C6\", \"Average speed limit\": \"#7A68B2\",\n                  \"Density\": \"#DC8274\", \"Average degree\": \"#C584BC\"}\nFIGURE_D_OPERATIONAL = \"#769BC7\""],
+    ["#D95F59","#DA7D88"],
+    ["FIGURE_D_BAR_ALPHA = 0.72","FIGURE_D_BAR_ALPHA = 1.0"]
+  ],
+  "Figure4a.R": [
+    ["#F39A2B","#A296C9"],
+    ["#F7D9A6","#96B6D7"]
+  ],
+  "Figure4b.py": [
+    ["#F39A2B","#A296C9"],
+    ["#F7D9A6","#96B6D7"],
+    ["darker orange","purple"],
+    ["lighter orange","blue"]
+  ],
+  "Figure4c.R": [
+    ["#B2182B","#A296C9"],
+    ["#2166AC","#96B6D7"],
+    ["#4DAF4A","#687AA9"]
+  ],
+  "Figure6a.py": [
+    ["#C14655","#B23A59"],
+    ["#4D85BD","#527EB7"],
+    ["#71BF6E","#68BF69"],
+    ["#A5C5E1","#2F4285"],
+    ["#B1DDAE","#F14624"],
+    ["#F0B8B8","#855333"],
+    ["#8E7BB1","#816DAE"],
+    ["#E1AA65","#D3975B"],
+    ["#76C496","#7FA6CE"],
+    ["#A5C5E5","#CB87C2"]
+  ],
+  "figure6_engine.py": [
+    ["#725A9E","#67539E"],
+    ["#D9953F","#CC833E"],
+    ["#86B1DA","#5676BB"],
+    ["#F2B632","#7F6CBD"],
+    ["#67C5B7","#83ACD6"],
+    ["#EE8179","#CB87C2"],
+    ["color=\"#2F78B7\",\n            alpha=0.78","color=\"#6C93C3\",\n            alpha=1.0"],
+    ["color=\"#D95F59\",\n            alpha=0.78","color=\"#D8737E\",\n            alpha=1.0"]
+  ]
+}

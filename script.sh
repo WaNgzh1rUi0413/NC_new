@@ -1,0 +1,2 @@
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run_original_pipeline.ps1 -MaxWorkers 8
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run_reconstruction_pipeline_by_ratio.ps1 -ChangeRatio 20 -RankingOd 10 -MaxWorkers 8

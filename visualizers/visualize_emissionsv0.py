@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 
 import matplotlib
 
@@ -19,7 +20,7 @@ GRID_STEP_KM = GRID_SIZE / 1000.0
 SMOOTH_SIGMA = 0.9
 ALPHA_SURFACE = 0.82
 FONT_SIZE = 12
-LEGEND_FONT_SIZE = 28
+LEGEND_FONT_SIZE = 42
 COLORBAR_FONT_SIZE = 16
 Z_EXAGGERATION_RATIO = 0.42
 COLOR_CLIP_QUANTILE = 0.995
@@ -28,11 +29,12 @@ ROAD_ALPHA = 0.75
 ROAD_COLOR = "#222222"
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-DATA_FILE_PATH = ROOT_DIR / "data" / "数据_0307.xlsx"
-FLOW_DIR = ROOT_DIR / "carbon_emission_cal" / "output" / "flow10" / "updated"
+DATA_FILE_PATH = next((ROOT_DIR / "data").glob("*0307.xlsx"))
+FLOW_DIR = ROOT_DIR / "carbon_emission_cal" / "output" / "original" / "flow10" / "updated"
 NETWORK_DIR = ROOT_DIR / "network"
-SENSITIVE_OUTPUT_DIR = ROOT_DIR / "figures" / "emission_visualization" / "sensitive"
-RESILIENT_OUTPUT_DIR = ROOT_DIR / "figures" / "emission_visualization" / "resilient"
+TRAFFIC_ASSIGNMENT_INPUT_DIR = ROOT_DIR / "flow" / "original" / "traffic_assignment_input"
+SENSITIVE_OUTPUT_DIR = ROOT_DIR / "figures" / "additional figures" / "emission_visualization" / "sensitive_all_scenario"
+RESILIENT_OUTPUT_DIR = ROOT_DIR / "figures" / "additional figures" / "emission_visualization" / "resilient_all_scenario"
 
 
 def read_nodes(file_path: Path) -> dict[int, tuple[float, float]]:
@@ -277,7 +279,8 @@ def plot_combined_3d_map(
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    plt.savefig(output_path, bbox_inches="tight", dpi=300, facecolor="none", transparent=True)
+    plt.savefig(output_path, bbox_inches="tight", dpi=300, facecolor="white", transparent=False)
+    plt.savefig(output_path.with_suffix(".png"), bbox_inches="tight", dpi=300, facecolor="white", transparent=False)
     plt.close(fig)
 
 
@@ -321,8 +324,8 @@ def render_cities(cities: pd.DataFrame, output_dir: Path) -> None:
     for _, row in cities.iterrows():
         city_id = int(row["NO"])
         city_name = str(row["City"])
-        node_file = NETWORK_DIR / f"{city_id}-originalnew_node.csv"
-        link_file = NETWORK_DIR / f"{city_id}-originalnew_link.csv"
+        node_file = TRAFFIC_ASSIGNMENT_INPUT_DIR / f"{city_id}-originalnew_node.csv"
+        link_file = TRAFFIC_ASSIGNMENT_INPUT_DIR / f"{city_id}-originalnew_link.csv"
         flow_file = FLOW_DIR / f"updated_{city_id}-original_flow.csv"
 
         if not node_file.exists() or not link_file.exists() or not flow_file.exists():
@@ -345,13 +348,18 @@ def render_cities(cities: pd.DataFrame, output_dir: Path) -> None:
 
 
 def main() -> None:
-    sensitive = load_cities_by_kind(DATA_FILE_PATH, "sensitive")
-    render_cities(sensitive, SENSITIVE_OUTPUT_DIR)
-
-    resilient = load_cities_by_kind(DATA_FILE_PATH, "resilient")
-    render_cities(resilient, RESILIENT_OUTPUT_DIR)
+    requested_kinds = {
+        kind.strip().lower()
+        for kind in os.environ.get("EMISSION_CITY_KINDS", "sensitive,resilient").split(",")
+        if kind.strip()
+    }
+    if "sensitive" in requested_kinds:
+        sensitive = load_cities_by_kind(DATA_FILE_PATH, "sensitive")
+        render_cities(sensitive, SENSITIVE_OUTPUT_DIR)
+    if "resilient" in requested_kinds:
+        resilient = load_cities_by_kind(DATA_FILE_PATH, "resilient")
+        render_cities(resilient, RESILIENT_OUTPUT_DIR)
 
 
 if __name__ == "__main__":
     main()
-

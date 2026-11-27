@@ -34,7 +34,30 @@ extract_legend <- function(plot) {
 # --- 1. 设置路径与文件读取 ---
 script_dir <- get_script_dir()
 project_root <- normalizePath(file.path(script_dir, ".."), winslash = "/", mustWork = TRUE)
-input_dir <- file.path(project_root, "carbon_emission_cal", "output")
+revision_label_env <- trimws(Sys.getenv("RECONSTRUCTION_REVISION_LABEL", ""))
+ratio_env <- trimws(Sys.getenv("RECONSTRUCTION_RATIO", ""))
+ratio_label <- ""
+if (revision_label_env != "") {
+  ratio_label <- revision_label_env
+} else if (ratio_env != "") {
+  ratio_num <- suppressWarnings(as.numeric(ratio_env))
+  if (is.na(ratio_num)) {
+    ratio_label <- ratio_env
+  } else {
+    if (ratio_num <= 1) ratio_num <- ratio_num * 100
+    ratio_text <- gsub("\\.", "_", format(ratio_num, trim = TRUE, scientific = FALSE))
+    ratio_label <- paste0("revise_", ratio_text, "pct")
+  }
+}
+if (ratio_label == "") ratio_label <- "revise_10pct"
+
+input_dir_env <- trimws(Sys.getenv("RECONSTRUCTION_INPUT_DIR", ""))
+if (input_dir_env != "") {
+  input_dir <- input_dir_env
+} else {
+  input_dir <- file.path(project_root, "carbon_emission_cal", "output", ratio_label)
+}
+original_dir <- file.path(project_root, "carbon_emission_cal", "output", "original")
 experiment_group <- trimws(Sys.getenv("RECONSTRUCTION_EXPERIMENT_GROUP", ""))
 experiment_groups_env <- trimws(Sys.getenv("RECONSTRUCTION_EXPERIMENT_GROUPS", ""))
 if (experiment_groups_env != "") {
@@ -50,7 +73,8 @@ if (length(experiment_groups) == 0) {
 }
 
 experiment_label <- if (length(experiment_groups) == 1) experiment_groups[[1]] else "neighbor_seed_summary"
-output_dir <- file.path(project_root, "figures", "reconstruction", experiment_label)
+if (ratio_label != "") experiment_label <- paste(experiment_label, ratio_label, sep = "_")
+output_dir <- Sys.getenv("NC_SI_OUTPUT_DIR", file.path(project_root, "figures", "reconstruction", experiment_label))
 
 if (!dir.exists(output_dir)) {
   dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
@@ -62,10 +86,14 @@ modified_treats <- c(
   "modified_density",
   "modified_speed_limit"
 )
-original_file <- file.path(input_dir, "analysis_original.xlsx")
+modified_analysis_path <- function(group, treat) {
+  file.path(input_dir, group, paste0("analysis_", treat, ".xlsx"))
+}
+
+original_file <- file.path(original_dir, "analysis_original.xlsx")
 modified_files <- unlist(lapply(experiment_groups, function(experiment_group) {
   stats::setNames(
-    file.path(input_dir, experiment_group, paste0("analysis_", modified_treats, ".xlsx")),
+    vapply(modified_treats, function(treat) modified_analysis_path(experiment_group, treat), character(1)),
     paste(experiment_group, modified_treats, sep = "::")
   )
 }))
@@ -119,16 +147,13 @@ make_city_y_scale <- function(values) {
   if (abs(y_max - y_min) < 1e-8) {
     y_max <- y_min + 0.01
   }
-  y_breaks <- pretty(c(y_min, y_max), n = 5)
-  y_breaks <- y_breaks[y_breaks >= y_min & y_breaks <= y_max]
-  if (!any(abs(y_breaks - y_min) < 1e-8)) {
-    y_breaks <- sort(c(y_min, y_breaks))
-  }
-  if (!any(abs(y_breaks - y_max) < 1e-8)) {
-    y_breaks <- sort(c(y_breaks, y_max))
-  }
+  y_pad <- max((y_max - y_min) * 0.03, 1e-4)
+  y_limits <- c(y_min - y_pad, y_max + y_pad)
+  y_breaks <- pretty(y_limits, n = 5)
+  y_breaks <- y_breaks[y_breaks >= y_limits[1] & y_breaks <= y_limits[2]]
+  y_breaks <- y_breaks[!duplicated(sprintf("%.2f", y_breaks))]
   scale_y_continuous(
-    limits = c(y_min, y_max),
+    limits = y_limits,
     breaks = y_breaks,
     labels = function(x) sprintf("%.2f", x),
     expand = c(0, 0)
@@ -154,7 +179,7 @@ input_data <- list(read_analysis(original_file, "original", "original"))
 for (experiment_group in experiment_groups) {
   for (treat in modified_treats) {
     input_data[[length(input_data) + 1]] <- read_analysis(
-      file.path(input_dir, experiment_group, paste0("analysis_", treat, ".xlsx")),
+      modified_analysis_path(experiment_group, treat),
       treat,
       experiment_group
     )
@@ -177,6 +202,12 @@ data_long <- bind_rows(input_data) %>%
     OD = as.numeric(OD_num)
   ) %>%
   select(City, treat, experiment_group, OD, value)
+
+sensitive_city_ids <- as.character(city_meta$NO[tolower(trimws(as.character(city_meta$kind))) == "sensitive"])
+data_long <- data_long %>% filter(as.character(City) %in% sensitive_city_ids)
+if (n_distinct(data_long$City) != 104) {
+  warning("Expected 104 sensitive cities, found ", n_distinct(data_long$City))
+}
 
 all_cities <- sort(unique(data_long$City))
 all_treats <- c("original", modified_treats)
@@ -247,21 +278,24 @@ for (current_city in unique_cities) {
     city_y_scale +
     scale_x_continuous(breaks = seq(1, 10, 1), expand = c(0.05, 0)) +
     labs(title = city_label, x = "Intensity", y = "Normalized emissions", color = NULL, fill = NULL) +
-    theme_classic(base_size = 24, base_family = "Arial") +
+    theme_classic(base_size = 36, base_family = "Arial") +
     theme(
       text = element_text(family = "Arial"),
       axis.line = element_line(linewidth = 1.8),
       axis.ticks = element_line(linewidth = 1.7, color = "black"),
-      axis.text = element_text(color = "black", size = 20.5),
-      axis.title = element_text(size = 23),
-      plot.title = element_text(size = 25, face = "bold", hjust = 0.5),
+      axis.text = element_text(color = "black", size = 30.75),
+      axis.title = element_text(size = 34.5),
+      plot.title = element_text(size = 37.5, face = "bold", hjust = 0.5),
       legend.position = "inside",
-      legend.position.inside = c(0.2, 0.8),
+      legend.position.inside = c(0.31, 0.84),
       plot.background = element_rect(fill = "transparent", color = NA),
       panel.background = element_rect(fill = "transparent", color = NA),
       legend.background = element_rect(fill = "transparent", color = NA),
       legend.key = element_rect(fill = "transparent", color = NA),
-      legend.text = element_text(size = 19)
+      legend.text = element_text(size = 19),
+      legend.key.size = grid::unit(0.38, "lines"),
+      legend.spacing.y = grid::unit(0.02, "lines"),
+      legend.margin = margin(0, 0, 0, 0)
     )
 
   file_name_svg <- paste0("reconstruction_City", current_city, ".svg")
@@ -291,19 +325,19 @@ for (current_city in unique_cities) {
     scale_x_continuous(breaks = seq(1, 10, 1), expand = c(0.05, 0)) +
     labs(title = city_label, x = "Intensity", y = "Normalized emissions", color = NULL, fill = NULL) +
     guides(
-      color = guide_legend(nrow = 1, byrow = TRUE, override.aes = list(linewidth = 1.6, size = 5.2)),
-      fill = guide_legend(nrow = 1, byrow = TRUE)
+      color = guide_legend(nrow = 2, byrow = TRUE, override.aes = list(linewidth = 1.4, size = 4.6)),
+      fill = "none"
     ) +
-    theme_classic(base_size = 14.4, base_family = "Arial") +
+    theme_classic(base_size = 21.6, base_family = "Arial") +
     theme(
       text = element_text(family = "Arial"),
       axis.line = element_line(linewidth = 0.75),
       axis.ticks = element_line(linewidth = 0.6, color = "black"),
-      axis.text = element_text(color = "black", size = 12),
-      axis.title = element_text(size = 14.4),
-      plot.title = element_text(size = 16, face = "bold", hjust = 0.5, margin = margin(0, 0, 4, 0)),
-      legend.text = element_text(size = 24),
-      legend.title = element_text(size = 24),
+      axis.text = element_text(color = "black", size = 18),
+      axis.title = element_text(size = 21.6),
+      plot.title = element_text(size = 24, face = "bold", hjust = 0.5, margin = margin(0, 0, 4, 0)),
+      legend.text = element_text(size = 16),
+      legend.title = element_text(size = 16),
       legend.position = "top",
       legend.direction = "horizontal",
       plot.background = element_rect(fill = "transparent", color = NA),
@@ -312,6 +346,8 @@ for (current_city in unique_cities) {
       legend.key = element_rect(fill = "transparent", color = NA),
       legend.box.margin = margin(0, 0, 0, 0),
       legend.margin = margin(0, 0, 0, 0),
+      legend.spacing.x = grid::unit(0.10, "in"),
+      legend.key.width = grid::unit(0.34, "in"),
       plot.margin = margin(5, 8, 5, 8)
     )
   plot_list[[current_city]] <- p_combined
@@ -321,7 +357,7 @@ for (current_city in unique_cities) {
 
 if (length(plot_list) > 0) {
   n_cols <- 4
-  per_page <- 16
+  per_page <- 24
   plot_names <- names(plot_list)
   total_pages <- ceiling(length(plot_list) / per_page)
 
@@ -329,14 +365,20 @@ if (length(plot_list) > 0) {
     start_idx <- (page_idx - 1) * per_page + 1
     end_idx <- min(page_idx * per_page, length(plot_list))
     page_plots <- plot_list[start_idx:end_idx]
-    n_rows <- ceiling(length(page_plots) / n_cols)
+    n_rows <- per_page / n_cols
     combined_path <- file.path(output_dir, sprintf("reconstruction_all_%02d.svg", page_idx))
 
     shared_legend <- extract_legend(page_plots[[1]])
+    page_plots <- Map(function(plot, panel_idx) {
+      if ((panel_idx - 1) %% n_cols == 0) plot else plot + theme(axis.title.y = element_blank())
+    }, page_plots, seq_along(page_plots))
     page_plots <- lapply(page_plots, function(plot) plot + theme(legend.position = "none"))
+    if (length(page_plots) < per_page) {
+      page_plots <- c(page_plots, rep(list(grid::nullGrob()), per_page - length(page_plots)))
+    }
     plot_grid <- do.call(gridExtra::arrangeGrob, c(page_plots, ncol = n_cols))
 
-    svglite::svglite(combined_path, width = 3.75 * n_cols, height = 3.05 * n_rows + 1.05, bg = "transparent")
+    svglite::svglite(combined_path, width = 3.25 * n_cols, height = 3.05 * n_rows + 1.35, bg = "white")
     if (is.null(shared_legend)) {
       grid::grid.draw(plot_grid)
     } else {
@@ -344,7 +386,7 @@ if (length(plot_list) > 0) {
         shared_legend,
         plot_grid,
         ncol = 1,
-        heights = grid::unit.c(grid::unit(1.0, "in"), grid::unit(1, "null"))
+        heights = grid::unit.c(grid::unit(1.25, "in"), grid::unit(1, "null"))
       ))
     }
     dev.off()

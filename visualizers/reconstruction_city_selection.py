@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import Path
 from typing import Iterable
 
@@ -24,7 +23,7 @@ def compute_reconstruction_effects(
     experiment_groups: Iterable[str],
     scenarios: Iterable[str],
 ) -> pd.DataFrame:
-    original_path = emission_output_dir / "analysis_original.xlsx"
+    original_path = emission_output_dir.parent / "original" / "analysis_original.xlsx"
     if not original_path.exists():
         raise FileNotFoundError(f"Missing baseline carbon analysis: {original_path}")
 
@@ -48,13 +47,13 @@ def compute_reconstruction_effects(
         for group in experiment_groups:
             path = emission_output_dir / group / f"analysis_{scenario}.xlsx"
             if not path.exists():
-                continue
+                raise FileNotFoundError(f"Missing modified carbon analysis: {path}")
             modified = pd.read_excel(path)
             if "City" not in modified.columns:
-                continue
+                raise ValueError(f"{path} must contain a City column")
             common_cols = [col for col in od_cols if col in modified.columns]
             if not common_cols:
-                continue
+                raise ValueError(f"{path} must contain at least one of {od_cols}")
             modified = modified.copy()
             modified["city_id"] = modified["City"].map(parse_city_id)
             modified = modified.dropna(subset=["city_id"])
@@ -78,6 +77,47 @@ def compute_reconstruction_effects(
     return pd.DataFrame(rows).sort_values(["mean_reduction_pct", "city_id"], ascending=[False, True]).reset_index(drop=True)
 
 
+def choose_cities_by_continent_top_effects(
+    emission_output_dir: Path,
+    experiment_groups: list[str],
+    scenarios: Iterable[str],
+    city_meta_path: Path,
+    sheet_name: str = "Sheet3",
+) -> list[int]:
+    ranking = compute_reconstruction_effects(emission_output_dir, experiment_groups, scenarios)
+    meta = pd.read_excel(city_meta_path, sheet_name=sheet_name)
+    required = {"NO", "City", "Continent"}
+    missing = required - set(meta.columns)
+    if missing:
+        raise ValueError(f"Missing columns in {city_meta_path}: {sorted(missing)}")
+
+    meta = meta[["NO", "City", "Continent"]].copy()
+    meta["city_id"] = pd.to_numeric(meta["NO"], errors="coerce")
+    meta = meta.dropna(subset=["city_id", "Continent"])
+    meta["city_id"] = meta["city_id"].astype(int)
+    meta["Continent"] = meta["Continent"].astype(str).str.strip()
+    meta = meta[meta["Continent"] != ""]
+
+    ranked = ranking.merge(meta[["city_id", "City", "Continent"]], on="city_id", how="inner")
+    if ranked.empty:
+        raise RuntimeError("No ranked reconstruction-effect cities matched the continent metadata")
+
+    selected = (
+        ranked.sort_values(["Continent", "mean_reduction_pct", "city_id"], ascending=[True, False, True])
+        .groupby("Continent", as_index=False)
+        .head(1)
+        .sort_values("Continent")
+    )
+    print("\nSelected cities by continent:")
+    for row in selected.itertuples(index=False):
+        print(
+            f"  {row.Continent}: City {int(row.city_id)} ({row.City}), "
+            f"{float(row.mean_reduction_pct):+.2f}% mean reduction "
+            f"({int(row.n_samples)} samples)"
+        )
+    return [int(city_id) for city_id in selected["city_id"].tolist()]
+
+
 def choose_city_from_top_effects(
     requested_city_id: int | None,
     emission_output_dir: Path,
@@ -96,26 +136,6 @@ def choose_city_from_top_effects(
             f"{float(row.mean_reduction_pct):+.2f}% mean reduction "
             f"({int(row.n_samples)} samples)"
         )
-
-    prompt = "Choose city to plot [1-5 or city id, Enter = #1]: "
-    if not sys.stdin.isatty():
-        selected = int(top.iloc[0]["city_id"])
-        print(f"Non-interactive stdin; using City {selected}.")
-        return selected
-
-    try:
-        raw = input(prompt).strip()
-    except EOFError:
-        selected = int(top.iloc[0]["city_id"])
-        print(f"No interactive input available; using City {selected}.")
-        return selected
-    if raw == "":
-        return int(top.iloc[0]["city_id"])
-    try:
-        value = int(raw)
-    except ValueError:
-        print(f"Invalid choice {raw!r}; using City {int(top.iloc[0]['city_id'])}.")
-        return int(top.iloc[0]["city_id"])
-    if 1 <= value <= len(top):
-        return int(top.iloc[value - 1]["city_id"])
-    return value
+    selected = int(top.iloc[0]["city_id"])
+    print(f"Using City {selected}.")
+    return selected

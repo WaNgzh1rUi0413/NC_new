@@ -41,7 +41,7 @@ function Parse-CityIds {
     param([string]$Raw)
 
     $set = [System.Collections.Generic.HashSet[int]]::new()
-    if (-not $Raw) { return $set }
+    if (-not $Raw) { return ,$set }
     foreach ($part in $Raw.Split(",")) {
         $text = $part.Trim()
         if (-not $text) { continue }
@@ -61,7 +61,7 @@ function Parse-CityIds {
             if ([int]::TryParse($text, [ref]$id)) { [void]$set.Add($id) }
         }
     }
-    return $set
+    return ,$set
 }
 
 function Test-ReusableAttributeScenario {
@@ -245,6 +245,7 @@ $dataExe = Join-Path $scriptDir "data.exe"
 $godExe = Join-Path $scriptDir "gOD.exe"
 $igpExe = Join-Path $scriptDir "temp.exe"
 $tasks = @()
+$variantDirs = @()
 if ($Mode -in @("network", "both")) {
     $tasks += @(Get-NetworkTasks $networkDir $OriginalFlowGroup)
 }
@@ -259,7 +260,6 @@ if ($Mode -in @("revised", "both")) {
         }
     }
     if ($variantDirs.Count -gt 0) {
-        Copy-ReusableAttributeFlows $variantDirs
         foreach ($variantDir in $variantDirs) {
             $tasks += @(Get-NetworkTasks $variantDir.FullName $variantDir.Name)
         }
@@ -378,4 +378,7 @@ while ($runningJobs.Count -gt 0) {
 Write-Host "Completed: $successCount succeeded, $failedCount failed."
 if ($failedCount -gt 0) {
     exit 1
+}
+if ($Mode -in @("revised", "both") -and $variantDirs.Count -gt 0) {
+    Copy-ReusableAttributeFlows $variantDirs
 }

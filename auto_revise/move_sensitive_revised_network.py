@@ -32,6 +32,23 @@ def city_id_from_result_file(path: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def parse_city_ids(raw: str) -> Set[int]:
+    ids: Set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            start_str, end_str = part.split("-", 1)
+            start = int(start_str.strip())
+            end = int(end_str.strip())
+            lo, hi = sorted((start, end))
+            ids.update(range(lo, hi + 1))
+        else:
+            ids.add(int(part))
+    return ids
+
+
 def iter_result_csvs(source_root: Path) -> Iterable[Tuple[str, Path]]:
     for experiment_dir in source_root.glob("neighbor_seed_*"):
         if not experiment_dir.is_dir():
@@ -47,9 +64,16 @@ def copy_sensitive_results(
     data_path: Path = DATA_PATH,
     source_root: Path = SOURCE_ROOT,
     dest_root: Path = DEST_ROOT,
+    city_ids: Set[int] | None = None,
+    all_cities: bool = False,
     dry_run: bool = False,
 ) -> None:
-    city_ids = load_sensitive_city_ids(data_path)
+    if all_cities:
+        selected_city_ids = None
+        selection_label = "all cities"
+    else:
+        selected_city_ids = city_ids if city_ids is not None else load_sensitive_city_ids(data_path)
+        selection_label = f"{len(selected_city_ids)} cities"
     dest_root.mkdir(parents=True, exist_ok=True)
 
     copied = 0
@@ -57,7 +81,7 @@ def copy_sensitive_results(
 
     for experiment_group, src_path in iter_result_csvs(source_root):
         city_id = city_id_from_result_file(src_path)
-        if city_id not in city_ids:
+        if selected_city_ids is not None and city_id not in selected_city_ids:
             continue
 
         matched += 1
@@ -70,7 +94,7 @@ def copy_sensitive_results(
             copied += 1
 
     print(
-        f"Sensitive cities: {len(city_ids)}; "
+        f"Selection: {selection_label}; "
         f"matched files: {matched}; copied files: {copied}"
     )
 
@@ -83,15 +107,22 @@ def main() -> None:
     parser.add_argument("--source-root", type=Path, default=SOURCE_ROOT)
     parser.add_argument("--dest-root", type=Path, default=DEST_ROOT)
     parser.add_argument("--data-path", type=Path, default=DATA_PATH)
+    parser.add_argument("--city-ids", help="Comma-separated city IDs and ranges, for example: 1,3,5-10.")
+    parser.add_argument("--all-cities", action="store_true", help="Copy all revised network files.")
     args = parser.parse_args()
+    if args.city_ids and args.all_cities:
+        parser.error("--city-ids and --all-cities cannot be used together")
 
     source_root = args.source_root if args.source_root.is_absolute() else BASE_DIR / args.source_root
     dest_root = args.dest_root if args.dest_root.is_absolute() else BASE_DIR / args.dest_root
     data_path = args.data_path if args.data_path.is_absolute() else BASE_DIR / args.data_path
+    selected_city_ids = parse_city_ids(args.city_ids) if args.city_ids else None
     copy_sensitive_results(
         data_path=data_path,
         source_root=source_root,
         dest_root=dest_root,
+        city_ids=selected_city_ids,
+        all_cities=args.all_cities,
         dry_run=args.dry_run,
     )
 

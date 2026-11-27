@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import os
+import re
 from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -15,7 +21,33 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_FILE = next((PROJECT_ROOT / "data").glob("*0307.xlsx"))
 DATA_SHEET = "Sheet3"
 OUTPUT_DIR = PROJECT_ROOT / "figures"
-EMISSION_OUTPUT_DIR = PROJECT_ROOT / "carbon_emission_cal" / "output"
+ORIGINAL_EMISSION_OUTPUT_DIR = PROJECT_ROOT / "carbon_emission_cal" / "output" / "original"
+
+
+def ratio_to_revision_label(value: str | None) -> str | None:
+    if not value:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.startswith("revise_"):
+        return text
+    try:
+        ratio = float(text)
+    except ValueError:
+        return text
+    if ratio <= 1:
+        ratio *= 100.0
+    return f"revise_{f'{ratio:g}'.replace('.', '_')}pct"
+
+
+REVISION_LABEL = (
+    ratio_to_revision_label(os.getenv("RECONSTRUCTION_REVISION_LABEL"))
+    or ratio_to_revision_label(os.getenv("RECONSTRUCTION_RATIO"))
+    or "revise_20pct"
+)
+EMISSION_OUTPUT_DIR = PROJECT_ROOT / "carbon_emission_cal" / "output" / REVISION_LABEL
+REVISED_OUTPUT_DIR = PROJECT_ROOT / "auto_revise" / "output" / REVISION_LABEL
 
 # Phase-space target:
 #   raw_emissions_10OD / raw_escalation: non-normalized carbon emissions
@@ -74,23 +106,8 @@ def load_city_data() -> pd.DataFrame:
 
 
 def load_emissions(scenario: str) -> pd.DataFrame:
-    path = EMISSION_OUTPUT_DIR / f"analysis_{scenario}.xlsx"
-    df = pd.read_excel(path)
-    required = {"City", "1OD", "10OD", "Normalized_1OD", "Normalized_10OD"}
-    missing = required - set(df.columns)
-    if missing:
-        raise ValueError(f"Missing columns in {path}: {sorted(missing)}")
-    out = df[["City", "1OD", "10OD", "Normalized_1OD", "Normalized_10OD"]].copy()
-    out["city_id"] = out["City"].astype(str).str.extract(r"^(\d+)-")[0].astype(int)
-    out = out.rename(
-        columns={
-            "1OD": "emission_1OD",
-            "10OD": "emission_10OD",
-            "Normalized_1OD": "normalized_1OD",
-            "Normalized_10OD": "normalized_10OD",
-        }
-    )
-    return out[["city_id", "emission_1OD", "emission_10OD", "normalized_1OD", "normalized_10OD"]]
+    path = ORIGINAL_EMISSION_OUTPUT_DIR / "analysis_original.xlsx" if scenario == "original" else EMISSION_OUTPUT_DIR / f"analysis_{scenario}.xlsx"
+    return read_emission_analysis(path)
 
 
 def topology_from_files(node_file: Path, link_file: Path) -> tuple[float, float] | None:
@@ -106,9 +123,46 @@ def topology_from_files(node_file: Path, link_file: Path) -> tuple[float, float]
 
 
 def load_modified_emissions(scenario: str) -> pd.DataFrame:
-    df = load_emissions(scenario)
+    frames = []
+    for group in discover_experiment_groups(EMISSION_OUTPUT_DIR):
+        path = EMISSION_OUTPUT_DIR / group / f"analysis_{scenario}.xlsx"
+        if not path.exists():
+            continue
+        frames.append(read_emission_analysis(path))
+    if frames:
+        df = pd.concat(frames, ignore_index=True).groupby("city_id", as_index=False).mean(numeric_only=True)
+    else:
+        df = load_emissions(scenario)
     value_col = "normalized_10OD" if TARGET_MODE.startswith("normalized") else "emission_10OD"
     return df[["city_id", value_col]].rename(columns={value_col: f"{scenario}_emission_10OD"})
+
+
+def discover_experiment_groups(root: Path) -> list[str]:
+    groups = [
+        path.name
+        for path in sorted(root.glob("neighbor_seed_*"))
+        if path.is_dir() and re.match(r"^neighbor_seed_\d+$", path.name)
+    ]
+    return groups or ["neighbor_seed_01"]
+
+
+def read_emission_analysis(path: Path) -> pd.DataFrame:
+    df = pd.read_excel(path)
+    required = {"City", "1OD", "10OD", "Normalized_1OD", "Normalized_10OD"}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing columns in {path}: {sorted(missing)}")
+    out = df[["City", "1OD", "10OD", "Normalized_1OD", "Normalized_10OD"]].copy()
+    out["city_id"] = out["City"].astype(str).str.extract(r"^(\d+)")[0].astype(int)
+    out = out.rename(
+        columns={
+            "1OD": "emission_1OD",
+            "10OD": "emission_10OD",
+            "Normalized_1OD": "normalized_1OD",
+            "Normalized_10OD": "normalized_10OD",
+        }
+    )
+    return out[["city_id", "emission_1OD", "emission_10OD", "normalized_1OD", "normalized_10OD"]]
 
 
 def build_intervention_vectors(base: pd.DataFrame) -> pd.DataFrame:
@@ -117,42 +171,33 @@ def build_intervention_vectors(base: pd.DataFrame) -> pd.DataFrame:
 
     for scenario in INTERVENTION_SCENARIOS:
         emissions = load_modified_emissions(scenario)
+        groups = discover_experiment_groups(REVISED_OUTPUT_DIR)
         for _, city in sensitive.iterrows():
             city_id = int(city["NO"])
-            node_file = (
-                PROJECT_ROOT
-                / "auto_revise"
-                / "output"
-                / scenario
-                / f"{city_id}-{scenario}_node.csv"
-            )
-            link_file = (
-                PROJECT_ROOT
-                / "auto_revise"
-                / "output"
-                / scenario
-                / f"{city_id}-{scenario}_link.csv"
-            )
-            topo = topology_from_files(node_file, link_file)
-            if topo is None:
-                continue
-            modified_density, modified_degree = topo
             emission_row = emissions[emissions["city_id"] == city_id]
             if emission_row.empty:
                 continue
             modified_emission = float(emission_row.iloc[0][f"{scenario}_emission_10OD"])
-            rows.append(
-                {
-                    "city_id": city_id,
-                    "City": city["City"],
-                    "scenario": scenario,
-                    "density_start": float(city["Density"]),
-                    "degree_start": float(city["Average degree"]),
-                    "density_end": modified_density,
-                    "degree_end": modified_degree,
-                    "emission_drop": float(city["phase_target"]) - modified_emission,
-                }
-            )
+            for group in groups:
+                node_file = REVISED_OUTPUT_DIR / group / scenario / f"{city_id}-{scenario}_node.csv"
+                link_file = REVISED_OUTPUT_DIR / group / scenario / f"{city_id}-{scenario}_link.csv"
+                topo = topology_from_files(node_file, link_file)
+                if topo is None:
+                    continue
+                modified_density, modified_degree = topo
+                rows.append(
+                    {
+                        "city_id": city_id,
+                        "City": city["City"],
+                        "scenario": scenario,
+                        "experiment_group": group,
+                        "density_start": float(city["Density"]),
+                        "degree_start": float(city["Average degree"]),
+                        "density_end": modified_density,
+                        "degree_end": modified_degree,
+                        "emission_drop": float(city["phase_target"]) - modified_emission,
+                    }
+                )
 
     return pd.DataFrame(rows)
 

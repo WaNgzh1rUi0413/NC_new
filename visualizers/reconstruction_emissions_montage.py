@@ -1,8 +1,11 @@
+# venv\Scripts\python.exe visualizers\reconstruction_emissions_montage.py --revision-label revise_10pct --shared-edges-only
 from __future__ import annotations
 
 import argparse
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -14,10 +17,10 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 from matplotlib import cm
-from matplotlib.colors import Normalize
+from matplotlib.colors import LinearSegmentedColormap, Normalize, TwoSlopeNorm
 from scipy.ndimage import gaussian_filter
 
-from reconstruction_city_selection import choose_city_from_top_effects
+from reconstruction_city_selection import choose_cities_by_continent_top_effects, choose_city_from_top_effects
 
 
 plt.rcParams["font.family"] = "Arial"
@@ -27,11 +30,16 @@ plt.rcParams["mathtext.fontset"] = "custom"
 plt.rcParams["mathtext.rm"] = "Arial"
 plt.rcParams["mathtext.it"] = "Arial:italic"
 plt.rcParams["mathtext.bf"] = "Arial:bold"
+plt.rcParams["svg.fonttype"] = "none"
+plt.rcParams["pdf.fonttype"] = 42
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
+SCRIPT_PATH = Path(__file__).resolve()
+CITY_META_PATH = next((ROOT_DIR / "data").glob("*0307.xlsx"))
 NETWORK_DIR = ROOT_DIR / "network"
 REVISED_DIR = ROOT_DIR / "auto_revise" / "output"
 EMISSION_OUTPUT_DIR = ROOT_DIR / "carbon_emission_cal" / "output"
+ORIGINAL_EMISSION_OUTPUT_DIR = ROOT_DIR / "carbon_emission_cal" / "output" / "original"
 OUTPUT_DIR = ROOT_DIR / "figures" / "reconstruction_comparison"
 OUTPUT_GROUP = "neighbor_seed_summary"
 
@@ -58,9 +66,50 @@ ROAD_COLOR = "#4A4A4A"
 VIEW_ELEV = 32
 VIEW_AZIM = 128
 
+# Difference-map display settings. The underlying relative differences and
+# panel means are unchanged; these settings only regularize the rendered field.
+DIFF_ABS_LIMIT = 0.30
+DIFF_DISPLAY_SMOOTH_SIGMA = 1.35
+DIFF_DISPLAY_MIN_SUPPORT = 0.22
+DIFF_Z_ASPECT_RATIO = 0.12
+DIFF_SURFACE_ALPHA = 0.78
+DIFF_CMAP = LinearSegmentedColormap.from_list(
+    "soft_emission_difference",
+    [
+        (0.00, "#5F83A3"),
+        (0.24, "#A8C2D3"),
+        (0.50, "#F7F6F2"),
+        (0.76, "#E7AEA4"),
+        (1.00, "#C96F67"),
+    ],
+)
+DIFF_CMAP.set_bad((1, 1, 1, 0))
+
 
 def fs(size: float) -> float:
     return size * FONT_SCALE
+
+
+def smooth_difference_for_display(values: np.ndarray) -> np.ndarray:
+    """Return a masked, softly smoothed field for plotting only."""
+    valid = np.isfinite(values)
+    clipped = np.zeros_like(values, dtype=float)
+    clipped[valid] = np.clip(values[valid], -DIFF_ABS_LIMIT, DIFF_ABS_LIMIT)
+    weights = valid.astype(float)
+    numerator = gaussian_filter(
+        clipped * weights,
+        sigma=DIFF_DISPLAY_SMOOTH_SIGMA,
+        mode="nearest",
+    )
+    denominator = gaussian_filter(
+        weights,
+        sigma=DIFF_DISPLAY_SMOOTH_SIGMA,
+        mode="nearest",
+    )
+    display = np.full_like(values, np.nan, dtype=float)
+    supported = denominator >= DIFF_DISPLAY_MIN_SUPPORT
+    display[supported] = numerator[supported] / denominator[supported]
+    return display
 
 
 def discover_experiment_groups(output_dir: Path) -> list[str]:
@@ -89,6 +138,32 @@ def experiment_label(groups: list[str]) -> str:
     return groups[0] if len(groups) == 1 else "neighbor_seed_summary"
 
 
+def ratio_to_revision_label(value: str | None) -> str | None:
+    if not value:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.startswith("revise_"):
+        return text
+    try:
+        ratio = float(text)
+    except ValueError:
+        return text
+    if ratio <= 1:
+        ratio *= 100.0
+    ratio_text = f"{ratio:g}".replace(".", "_")
+    return f"revise_{ratio_text}pct"
+
+
+def default_revision_label() -> str | None:
+    return (
+        ratio_to_revision_label(os.getenv("RECONSTRUCTION_REVISION_LABEL"))
+        or ratio_to_revision_label(os.getenv("RECONSTRUCTION_RATIO"))
+        or "revise_10pct"
+    )
+
+
 def revised_root(display_group: str | None) -> Path:
     if display_group:
         return REVISED_DIR / display_group
@@ -97,25 +172,21 @@ def revised_root(display_group: str | None) -> Path:
 
 def node_path(city_id: int, scenario: str, display_group: str | None = None) -> tuple[Path, bool]:
     if scenario == "original":
-        traffic_assignment_node = NETWORK_DIR / "traffic_assignment_input" / f"{city_id}-originalnew_node.csv"
-        if traffic_assignment_node.exists():
-            return traffic_assignment_node, False
-        return NETWORK_DIR / f"{city_id}-original_node.csv", True
+        traffic_assignment_node = ROOT_DIR / "flow" / "original" / "traffic_assignment_input" / f"{city_id}-originalnew_node.csv"
+        return traffic_assignment_node, False
     return revised_root(display_group) / scenario / f"{city_id}-{scenario}_node.csv", True
 
 
 def link_path(city_id: int, scenario: str, display_group: str | None = None) -> tuple[Path, bool]:
     if scenario == "original":
-        traffic_assignment_link = NETWORK_DIR / "traffic_assignment_input" / f"{city_id}-originalnew_link.csv"
-        if traffic_assignment_link.exists():
-            return traffic_assignment_link, False
-        return NETWORK_DIR / f"{city_id}-original_link.csv", True
+        traffic_assignment_link = ROOT_DIR / "flow" / "original" / "traffic_assignment_input" / f"{city_id}-originalnew_link.csv"
+        return traffic_assignment_link, False
     return revised_root(display_group) / scenario / f"{city_id}-{scenario}_link.csv", True
 
 
 def emission_path(city_id: int, scenario: str, od: int, experiment_group: str | None = None) -> Path:
     if scenario == "original":
-        return EMISSION_OUTPUT_DIR / f"flow{od}" / "updated" / f"updated_{city_id}-original_flow.csv"
+        return ORIGINAL_EMISSION_OUTPUT_DIR / f"flow{od}" / "updated" / f"updated_{city_id}-original_flow.csv"
     if experiment_group:
         return (
             EMISSION_OUTPUT_DIR
@@ -134,7 +205,7 @@ def emission_path(city_id: int, scenario: str, od: int, experiment_group: str | 
 
 def analysis_path(scenario: str, experiment_group: str | None = None) -> Path:
     if scenario == "original":
-        return EMISSION_OUTPUT_DIR / "analysis_original.xlsx"
+        return ORIGINAL_EMISSION_OUTPUT_DIR / "analysis_original.xlsx"
     if experiment_group:
         return EMISSION_OUTPUT_DIR / experiment_group / f"analysis_{scenario}.xlsx"
     return EMISSION_OUTPUT_DIR / f"analysis_{scenario}.xlsx"
@@ -302,7 +373,16 @@ def normalize_node_coordinates(
     return {node: ((x - x_min) / 1000.0, (y - y_min) / 1000.0) for node, (x, y) in nodes.items()}
 
 
-def plot_road_network_3d(ax, graph: nx.Graph, nodes: dict[int, tuple[float, float]], z_base: float) -> None:
+def plot_road_network_3d(
+    ax,
+    graph: nx.Graph,
+    nodes: dict[int, tuple[float, float]],
+    z_base: float,
+    *,
+    color: str = ROAD_COLOR,
+    linewidth: float = ROAD_LINE_WIDTH,
+    alpha: float = ROAD_ALPHA,
+) -> None:
     pos = {node: rotate(*nodes[node], ROTATION_ANGLE) for node in graph.nodes}
     for u, v in graph.edges:
         x1, y1 = pos[u]
@@ -311,9 +391,9 @@ def plot_road_network_3d(ax, graph: nx.Graph, nodes: dict[int, tuple[float, floa
             [x1, x2],
             [y1, y2],
             [z_base, z_base],
-            color=ROAD_COLOR,
-            linewidth=ROAD_LINE_WIDTH,
-            alpha=ROAD_ALPHA,
+            color=color,
+            linewidth=linewidth,
+            alpha=alpha,
         )
 
 
@@ -406,13 +486,20 @@ def style_3d_axes(
     y_mesh: np.ndarray,
     xy_span: float,
     z_limit: float,
+    z_aspect_ratio: float = 0.42,
 ) -> None:
     ax.view_init(elev=VIEW_ELEV, azim=VIEW_AZIM)
     ax.set_xlim3d(x_mesh.min(), x_mesh.max())
     ax.set_ylim3d(y_mesh.min(), y_mesh.max())
     ax.set_zlim3d(0, z_limit)
     try:
-        ax.set_box_aspect((x_mesh.max() - x_mesh.min(), y_mesh.max() - y_mesh.min(), xy_span * 0.42))
+        ax.set_box_aspect(
+            (
+                x_mesh.max() - x_mesh.min(),
+                y_mesh.max() - y_mesh.min(),
+                xy_span * z_aspect_ratio,
+            )
+        )
     except AttributeError:
         pass
     ax.set_axis_off()
@@ -432,10 +519,37 @@ def validate_city(city_id: int, experiment_groups: list[str], display_group: str
             if scenario == "original":
                 required.append(emission_path(city_id, scenario, od))
             else:
-                required.extend(emission_path(city_id, scenario, od, group) for group in experiment_groups)
+                for group in experiment_groups:
+                    path = emission_path(city_id, scenario, od, group)
+                    required.append(path)
     missing = sorted({path for path in required if not path.exists()})
     if missing:
         raise FileNotFoundError("Missing required files:\n" + "\n".join(str(path) for path in missing))
+
+
+def rerun_for_selected_cities(args: argparse.Namespace, revision_label: str | None, city_ids: list[int]) -> None:
+    base_cmd = [sys.executable, str(SCRIPT_PATH)]
+    if revision_label:
+        base_cmd += ["--revision-label", revision_label]
+    if args.output_group:
+        base_cmd += ["--output-group", args.output_group]
+    if args.experiment_groups:
+        base_cmd += ["--experiment-groups", args.experiment_groups]
+    if args.display_group:
+        base_cmd += ["--display-group", args.display_group]
+    if args.run_dir is not None:
+        base_cmd += ["--run-dir", str(args.run_dir)]
+    if args.revised_dir is not None:
+        base_cmd += ["--revised-dir", str(args.revised_dir)]
+    if args.emission_output_dir is not None:
+        base_cmd += ["--emission-output-dir", str(args.emission_output_dir)]
+    if args.output_dir is not None:
+        base_cmd += ["--output-dir", str(args.output_dir)]
+    if args.shared_edges_only:
+        base_cmd += ["--shared-edges-only"]
+
+    for city_id in city_ids:
+        subprocess.run(base_cmd + ["--city-id", str(city_id)], check=True)
 
 
 def main() -> None:
@@ -443,7 +557,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Plot 3x5 original and reconstructed carbon-emission intensity surfaces."
     )
-    parser.add_argument("--city-id", type=int, default=None, help="City number. If omitted, choose from top-5 effects.")
+    parser.add_argument(
+        "--city-id",
+        type=int,
+        default=None,
+        help="City number. If omitted, choose one top-effect city per continent.",
+    )
     parser.add_argument(
         "--output-group",
         default=None,
@@ -460,16 +579,26 @@ def main() -> None:
         help="Network geometry group for modified scenarios. Defaults to the first experiment group.",
     )
     parser.add_argument("--run-dir", type=Path, default=None, help="Legacy run directory, e.g. runs/revision_20pct.")
-    parser.add_argument("--revision-label", default=None, help="Ratio label, e.g. revise_20pct.")
+    parser.add_argument(
+        "--revision-label",
+        default=None,
+        help="Ratio label, e.g. revise_20pct. Defaults to RECONSTRUCTION_REVISION_LABEL or RECONSTRUCTION_RATIO.",
+    )
     parser.add_argument("--revised-dir", type=Path, default=None, help="Directory containing generated revised networks.")
     parser.add_argument("--emission-output-dir", type=Path, default=None, help="Directory containing carbon analysis outputs.")
     parser.add_argument("--output-dir", type=Path, default=None, help="Figure output root.")
+    parser.add_argument(
+        "--shared-edges-only",
+        action="store_true",
+        help="For diff/transfer maps, exclude newly added edges and compare only roads present in the original network.",
+    )
     args = parser.parse_args()
 
-    if args.revision_label:
-        REVISED_DIR = ROOT_DIR / "auto_revise" / "output" / args.revision_label
-        EMISSION_OUTPUT_DIR = ROOT_DIR / "carbon_emission_cal" / "output" / args.revision_label
-        OUTPUT_DIR = ROOT_DIR / "figures" / "reconstruction_comparison" / args.revision_label
+    revision_label = args.revision_label or default_revision_label()
+    if revision_label:
+        REVISED_DIR = ROOT_DIR / "auto_revise" / "output" / revision_label
+        EMISSION_OUTPUT_DIR = ROOT_DIR / "carbon_emission_cal" / "output" / revision_label
+        OUTPUT_DIR = ROOT_DIR / "figures" / "reconstruction_comparison" / revision_label
 
     run_dir = args.run_dir
     if run_dir is not None:
@@ -489,6 +618,16 @@ def main() -> None:
         OUTPUT_DIR = args.output_dir if args.output_dir.is_absolute() else ROOT_DIR / args.output_dir
 
     experiment_groups = parse_experiment_groups(args.experiment_groups)
+    if args.city_id is None:
+        city_ids = choose_cities_by_continent_top_effects(
+            EMISSION_OUTPUT_DIR,
+            experiment_groups,
+            [scenario for scenario, _ in SCENARIOS],
+            CITY_META_PATH,
+        )
+        rerun_for_selected_cities(args, revision_label, city_ids)
+        return
+
     city_id = choose_city_from_top_effects(
         args.city_id,
         EMISSION_OUTPUT_DIR,
@@ -707,6 +846,8 @@ def main() -> None:
 
     # --- difference maps: (mod - orig) / orig (positive = increase, red), 2D top-down ---
     modified_scenarios = [(s, l) for s, l in SCENARIOS if s != "original"]
+    diff_name_suffix = "_shared_edges" if args.shared_edges_only else ""
+    comparison_intensity_key = "intensity_shared" if args.shared_edges_only else "intensity"
     rel_panels: dict[tuple[int, str], np.ndarray] = {}
     valid_thresh_fraction = 0.05
     REL_SMOOTH_SIGMA = 1.5
@@ -716,7 +857,7 @@ def main() -> None:
         thresh = orig_max * valid_thresh_fraction if orig_max > 0 else 0.0
         valid = orig_intensity > thresh
         for scenario, _ in modified_scenarios:
-            mod_intensity = panel_data[(od, scenario)]["intensity_shared"]
+            mod_intensity = panel_data[(od, scenario)][comparison_intensity_key]
             rel_filled = np.zeros_like(orig_intensity, dtype=float)
             rel_filled[valid] = (mod_intensity[valid] - orig_intensity[valid]) / orig_intensity[valid]
             weight = valid.astype(float)
@@ -726,10 +867,9 @@ def main() -> None:
             ok = weight_smoothed > 0.05
             rel[ok] = rel_smoothed[ok] / weight_smoothed[ok]
             rel_panels[(od, scenario)] = rel
-    abs_lim = 0.30
-    diff_norm = Normalize(vmin=-abs_lim, vmax=abs_lim)
-    cmap_diff = cm.RdBu_r.copy()  # red = positive (increase), blue = negative (reduction)
-    cmap_diff.set_bad((1, 1, 1, 0))
+    abs_lim = DIFF_ABS_LIMIT
+    diff_norm = TwoSlopeNorm(vmin=-abs_lim, vcenter=0.0, vmax=abs_lim)
+    cmap_diff = DIFF_CMAP  # coral = increase, steel blue = reduction
 
     fig3, axes3 = plt.subplots(
         len(OD_LEVELS), len(modified_scenarios),
@@ -745,8 +885,17 @@ def main() -> None:
             rel = rel_panels[(od, scenario)]
             x_mesh = panel_data[(od, scenario)]["x_mesh"]
             y_mesh = panel_data[(od, scenario)]["y_mesh"]
-            rel_masked = np.ma.masked_invalid(rel)
-            last_im = ax.pcolormesh(x_mesh, y_mesh, rel_masked, cmap=cmap_diff, norm=diff_norm, shading="auto")
+            display_rel = smooth_difference_for_display(rel)
+            rel_masked = np.ma.masked_invalid(display_rel)
+            last_im = ax.pcolormesh(
+                x_mesh,
+                y_mesh,
+                rel_masked,
+                cmap=cmap_diff,
+                norm=diff_norm,
+                shading="gouraud",
+                rasterized=True,
+            )
             ax.set_aspect("equal", adjustable="box")
             ax.axis("off")
             valid_rel = rel[np.isfinite(rel)]
@@ -770,10 +919,10 @@ def main() -> None:
         cbar3.formatter.set_useOffset(False)
         cbar3.update_ticks()
     fig3.subplots_adjust(left=0.06, right=0.89, bottom=0.070, top=0.95, wspace=0.040, hspace=0.260)
-    output_png_d = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff_city{city_id}.png"
-    output_svg_d = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff_city{city_id}.svg"
+    output_png_d = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff_city{city_id}{diff_name_suffix}.png"
+    output_svg_d = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff_city{city_id}{diff_name_suffix}.svg"
     fig3.savefig(output_png_d, bbox_inches="tight", transparent=True)
-    fig3.savefig(output_svg_d, bbox_inches="tight", transparent=True)
+    fig3.savefig(output_svg_d, dpi=450, bbox_inches="tight", transparent=True)
     plt.close(fig3)
     print(f"Saved: {output_png_d}")
     print(f"Saved: {output_svg_d}")
@@ -786,8 +935,17 @@ def main() -> None:
         rel = rel_panels[(10, scenario)]
         x_mesh = panel_data[(10, scenario)]["x_mesh"]
         y_mesh = panel_data[(10, scenario)]["y_mesh"]
-        rel_masked = np.ma.masked_invalid(rel)
-        last_im4 = ax.pcolormesh(x_mesh, y_mesh, rel_masked, cmap=cmap_diff, norm=diff_norm, shading="auto")
+        display_rel = smooth_difference_for_display(rel)
+        rel_masked = np.ma.masked_invalid(display_rel)
+        last_im4 = ax.pcolormesh(
+            x_mesh,
+            y_mesh,
+            rel_masked,
+            cmap=cmap_diff,
+            norm=diff_norm,
+            shading="gouraud",
+            rasterized=True,
+        )
         ax.set_aspect("equal", adjustable="box")
         ax.axis("off")
         valid_rel = rel[np.isfinite(rel)]
@@ -808,10 +966,10 @@ def main() -> None:
         cbar4.set_label(r"$(E_\mathrm{modified} - E_\mathrm{original}) / E_\mathrm{original}$", fontsize=fs(10))
         cbar4.ax.tick_params(labelsize=fs(8))
     fig4.subplots_adjust(left=0.06, right=0.89, bottom=0.10, top=0.90, wspace=0.040)
-    output_png_d10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff_city{city_id}_10OD.png"
-    output_svg_d10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff_city{city_id}_10OD.svg"
+    output_png_d10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff_city{city_id}_10OD{diff_name_suffix}.png"
+    output_svg_d10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff_city{city_id}_10OD{diff_name_suffix}.svg"
     fig4.savefig(output_png_d10, bbox_inches="tight", transparent=True)
-    fig4.savefig(output_svg_d10, bbox_inches="tight", transparent=True)
+    fig4.savefig(output_svg_d10, dpi=450, bbox_inches="tight", transparent=True)
     plt.close(fig4)
     print(f"Saved: {output_png_d10}")
     print(f"Saved: {output_svg_d10}")
@@ -819,7 +977,7 @@ def main() -> None:
     # --- 3D diff surfaces: height = |rel|, color = signed rel ---
     sample_data = next(iter(panel_data.values()))
     diff_xy_span = sample_data["xy_span"]
-    height_scale = diff_xy_span * Z_EXAGGERATION_RATIO * 0.6
+    height_scale = diff_xy_span * DIFF_Z_ASPECT_RATIO
     diff_z_limit = abs_lim * height_scale * 1.05
 
     def render_diff_3d(fig_obj, od_levels: list[int], n_rows: int, fname_suffix: str) -> None:
@@ -831,22 +989,46 @@ def main() -> None:
                     n_rows, ncols, row_idx * ncols + col_idx + 1, projection="3d"
                 )
                 rel = rel_panels[(od, scenario)]
-                rel_filled = np.where(np.isfinite(rel), rel, 0.0)
+                display_rel = smooth_difference_for_display(rel)
+                rel_filled = np.where(np.isfinite(display_rel), display_rel, 0.0)
                 rel_clipped = np.clip(rel_filled, -abs_lim, abs_lim)
-                height = np.abs(rel_clipped) * height_scale
-                color = cm.RdBu_r(diff_norm(rel_clipped))
-                # transparent for invalid cells
-                invalid = ~np.isfinite(rel)
+                height_signal = abs_lim * np.tanh(np.abs(rel_filled) / abs_lim)
+                height = height_signal * height_scale
+                height[~np.isfinite(display_rel)] = np.nan
+                color = cmap_diff(diff_norm(rel_clipped))
+                # Transparent outside adequately supported parts of the city.
+                invalid = ~np.isfinite(display_rel)
                 color[invalid] = (1, 1, 1, 0)
                 x_mesh = panel_data[(od, scenario)]["x_mesh"]
                 y_mesh = panel_data[(od, scenario)]["y_mesh"]
                 ax.plot_surface(
                     x_mesh, y_mesh, height,
-                    facecolors=color, alpha=ALPHA_SURFACE, edgecolor="none",
-                    linewidth=0, antialiased=True, shade=False,
+                    facecolors=color,
+                    alpha=DIFF_SURFACE_ALPHA,
+                    edgecolor="none",
+                    linewidth=0,
+                    antialiased=True,
+                    shade=False,
+                    rcount=height.shape[0],
+                    ccount=height.shape[1],
                 )
-                plot_road_network_3d(ax, panel_data[(od, scenario)]["graph"], panel_data[(od, scenario)]["plot_nodes"], z_base=diff_xy_span * 0.012)
-                style_3d_axes(ax, x_mesh, y_mesh, diff_xy_span, diff_z_limit)
+                plot_road_network_3d(
+                    ax,
+                    panel_data[(od, scenario)]["graph"],
+                    panel_data[(od, scenario)]["plot_nodes"],
+                    z_base=diff_xy_span * 0.003,
+                    color="#778187",
+                    linewidth=0.34,
+                    alpha=0.34,
+                )
+                style_3d_axes(
+                    ax,
+                    x_mesh,
+                    y_mesh,
+                    diff_xy_span,
+                    diff_z_limit,
+                    z_aspect_ratio=DIFF_Z_ASPECT_RATIO,
+                )
                 valid_rel = rel[np.isfinite(rel)]
                 mean_rel = float(np.mean(valid_rel)) if valid_rel.size else float("nan")
                 ax.text2D(
@@ -861,15 +1043,15 @@ def main() -> None:
                         -0.06, 0.5, f"{od}OD", transform=ax.transAxes,
                         ha="right", va="center", fontsize=fs(11), weight="bold",
                     )
-        m = cm.ScalarMappable(norm=diff_norm, cmap=cm.RdBu_r)
+        m = cm.ScalarMappable(norm=diff_norm, cmap=cmap_diff)
         m.set_array([])
         cax = fig_obj.add_axes([0.935, 0.18, 0.012, 0.64])
         cb = fig_obj.colorbar(m, cax=cax)
         cb.set_label(r"$(E_\mathrm{modified} - E_\mathrm{original}) / E_\mathrm{original}$", fontsize=fs(10))
         cb.ax.tick_params(labelsize=fs(8))
         fig_obj.subplots_adjust(left=0.052, right=0.89, bottom=0.03, top=0.95, wspace=0.01, hspace=-0.05)
-        png = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff3d_city{city_id}{fname_suffix}.png"
-        svg = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff3d_city{city_id}{fname_suffix}.svg"
+        png = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff3d_city{city_id}{fname_suffix}{diff_name_suffix}.png"
+        svg = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_diff3d_city{city_id}{fname_suffix}{diff_name_suffix}.svg"
         fig_obj.savefig(png, bbox_inches="tight", transparent=True)
         fig_obj.savefig(svg, bbox_inches="tight", transparent=True)
         plt.close(fig_obj)
@@ -890,7 +1072,7 @@ def main() -> None:
     for od in OD_LEVELS:
         orig_kg = panel_data[(od, "original")]["intensity"]
         for scenario, _ in modified_scenarios:
-            mod_kg = panel_data[(od, scenario)]["intensity"]
+            mod_kg = panel_data[(od, scenario)][comparison_intensity_key]
             diff_kg = mod_kg - orig_kg  # signed: positive = increase
             transfer_panels[(od, scenario)] = diff_kg
             abs_samples.append(np.abs(diff_kg))
@@ -899,10 +1081,22 @@ def main() -> None:
     transfer_lim = float(np.quantile(all_abs, 0.99)) if all_abs.size else 1.0
     transfer_lim = max(transfer_lim, 1e-9)
     transfer_norm = Normalize(vmin=-transfer_lim, vmax=transfer_lim)
-    cmap_transfer = cm.RdBu_r.copy(); cmap_transfer.set_bad((1, 1, 1, 0))
+    cmap_transfer = LinearSegmentedColormap.from_list(
+        "deep_transfer_diverging",
+        [
+            (0.00, "#053061"),
+            (0.22, "#2166AC"),
+            (0.43, "#8EC5DD"),
+            (0.50, "#F7F7F7"),
+            (0.57, "#F4A582"),
+            (0.78, "#B2182B"),
+            (1.00, "#67001F"),
+        ],
+    )
+    cmap_transfer.set_bad((1, 1, 1, 0))
 
     def draw_transfer_panel(ax, diff_kg, x_mesh, y_mesh):
-        masked = np.ma.masked_where(np.abs(diff_kg) <= transfer_lim * 0.02, diff_kg)
+        masked = np.ma.masked_where(np.abs(diff_kg) <= transfer_lim * 0.01, diff_kg)
         im = ax.pcolormesh(x_mesh, y_mesh, masked, cmap=cmap_transfer, norm=transfer_norm, shading="auto")
         ax.set_aspect("equal", adjustable="box"); ax.axis("off")
         return im
@@ -941,8 +1135,8 @@ def main() -> None:
         cb_t.set_label(r"$E_\mathrm{modified} - E_\mathrm{original}$ (kg)", fontsize=fs(10))
         cb_t.ax.tick_params(labelsize=fs(8))
     fig7.subplots_adjust(left=0.06, right=0.89, bottom=0.070, top=0.95, wspace=0.040, hspace=0.260)
-    out_png = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_transfer_city{city_id}.png"
-    out_svg = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_transfer_city{city_id}.svg"
+    out_png = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_transfer_city{city_id}{diff_name_suffix}.png"
+    out_svg = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_transfer_city{city_id}{diff_name_suffix}.svg"
     fig7.savefig(out_png, bbox_inches="tight", transparent=True)
     fig7.savefig(out_svg, bbox_inches="tight", transparent=True)
     plt.close(fig7)
@@ -974,8 +1168,8 @@ def main() -> None:
         cax_t8 = fig8.add_axes([0.935, 0.18, 0.012, 0.64])
         cb_t8 = fig8.colorbar(last_t8, cax=cax_t8); cb_t8.set_label(r"$E_\mathrm{modified} - E_\mathrm{original}$ (kg)", fontsize=fs(10)); cb_t8.ax.tick_params(labelsize=fs(8))
     fig8.subplots_adjust(left=0.06, right=0.89, bottom=0.10, top=0.90, wspace=0.040)
-    out_png10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_transfer_city{city_id}_10OD.png"
-    out_svg10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_transfer_city{city_id}_10OD.svg"
+    out_png10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_transfer_city{city_id}_10OD{diff_name_suffix}.png"
+    out_svg10 = OUTPUT_DIR / OUTPUT_GROUP / f"reconstruction_emissions_transfer_city{city_id}_10OD{diff_name_suffix}.svg"
     fig8.savefig(out_png10, bbox_inches="tight", transparent=True)
     fig8.savefig(out_svg10, bbox_inches="tight", transparent=True)
     plt.close(fig8)
